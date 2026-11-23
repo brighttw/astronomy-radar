@@ -29,6 +29,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     if (prefs.highPriorityAlertsEnabled) {
                         DailyBriefingScheduler.scheduleAlertMonitor(context)
                     }
+                    EventReminderScheduler.rescheduleAllActive(context)
                 } finally {
                     pendingResult.finish()
                 }

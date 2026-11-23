@@ -9,12 +9,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.astronomyradar.app.data.RadarSyncRepository
 import com.astronomyradar.app.data.local.RadarDatabase
+import com.astronomyradar.app.data.local.ScheduledReminderEntity
 import com.astronomyradar.app.data.local.UserPreferencesRepository
 import com.astronomyradar.app.data.local.UserPreferencesRepository.CategoryType
 import com.astronomyradar.app.data.model.DailyRadarSnapshot
 import com.astronomyradar.app.data.model.UserPreferences
 import com.astronomyradar.app.notification.RadarNotificationManager
+import com.astronomyradar.app.widget.RadarGlanceWidgetUpdater
 import com.astronomyradar.app.worker.DailyBriefingScheduler
+import com.astronomyradar.app.worker.EventReminderScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +28,7 @@ import kotlinx.coroutines.launch
 data class RadarUiState(
     val snapshot: DailyRadarSnapshot? = null,
     val prefs: UserPreferences = UserPreferences(),
+    val reminders: List<ScheduledReminderEntity> = emptyList(),
     val isRefreshing: Boolean = false,
     val statusMessage: String? = null
 )
@@ -33,7 +37,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefsRepo = UserPreferencesRepository(application)
     private val dao = RadarDatabase.getInstance(application).radarDao()
-    private val repository = RadarSyncRepository(dao, prefsRepo)
+    private val repository = RadarSyncRepository(
+        radarDao = dao,
+        prefsRepo = prefsRepo,
+        onSnapshotSaved = { RadarGlanceWidgetUpdater.updateAll(application) }
+    )
     private val notifier = RadarNotificationManager(application)
 
     private val isRefreshingFlow = MutableStateFlow(false)
@@ -42,12 +50,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<RadarUiState> = combine(
         repository.observeLatestSnapshot(),
         prefsRepo.preferencesFlow,
+        dao.observeReminders(),
         isRefreshingFlow,
         statusMessageFlow
-    ) { snapshot, prefs, refreshing, msg ->
+    ) { snapshot, prefs, reminders, refreshing, msg ->
         RadarUiState(
             snapshot = snapshot,
             prefs = prefs,
+            reminders = reminders,
             isRefreshing = refreshing,
             statusMessage = msg
         )
@@ -77,6 +87,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStatusMessage() {
         statusMessageFlow.value = null
+    }
+
+    fun toggleNightVision() {
+        viewModelScope.launch {
+            val next = !uiState.value.prefs.nightVisionEnabled
+            prefsRepo.setNightVisionEnabled(next)
+            statusMessageFlow.value = if (next) "已開啟紅光護眼模式（保護暗適應）" else "已切回深空標準模式"
+        }
+    }
+
+    fun toggleEventReminder(
+        eventId: String,
+        eventType: String,
+        title: String,
+        subtitle: String,
+        eventEpochMillis: Long
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val exists = uiState.value.reminders.any { it.eventId == eventId }
+            if (exists) {
+                EventReminderScheduler.cancelReminder(ctx, eventId)
+                statusMessageFlow.value = "已取消提醒：$title"
+            } else {
+                val ok = EventReminderScheduler.scheduleReminder(
+                    context = ctx,
+                    eventId = eventId,
+                    eventType = eventType,
+                    title = title,
+                    subtitle = subtitle,
+                    eventEpochMillis = eventEpochMillis
+                )
+                statusMessageFlow.value = if (ok) {
+                    "已設定提醒：$title"
+                } else {
+                    "此事件時間已過或即將開始，無法排程提醒"
+                }
+            }
+        }
+    }
+
+    fun cancelEventReminder(eventId: String) {
+        viewModelScope.launch {
+            EventReminderScheduler.cancelReminder(getApplication(), eventId)
+            statusMessageFlow.value = "已移除事件提醒"
+        }
     }
 
     fun setDailyBriefingEnabled(enabled: Boolean) {

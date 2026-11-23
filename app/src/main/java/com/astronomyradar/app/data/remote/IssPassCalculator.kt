@@ -121,7 +121,8 @@ object IssPassCalculator {
                             durationMinutes = durationMin,
                             maxElevationDeg = maxEl.roundToInt(),
                             startDirection = azimuthToDirection(startAz),
-                            endDirection = azimuthToDirection(lastAz)
+                            endDirection = azimuthToDirection(lastAz),
+                            startEpochMillis = start.toEpochMilli()
                         )
                     )
                 }

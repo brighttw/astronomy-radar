@@ -30,9 +30,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AstronomyRadarTheme {
-                val viewModel: MainViewModel = viewModel()
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val viewModel: MainViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            AstronomyRadarTheme(nightVisionEnabled = uiState.prefs.nightVisionEnabled) {
                 val navController = rememberNavController()
 
                 var hasNotifPermission by remember {
@@ -63,6 +63,9 @@ class MainActivity : ComponentActivity() {
                         TodayScreen(
                             uiState = uiState,
                             onRefresh = { viewModel.refreshNow() },
+                            onToggleNightVision = { viewModel.toggleNightVision() },
+                            onToggleReminder = viewModel::toggleEventReminder,
+                            onClearStatusMessage = viewModel::clearStatusMessage,
                             onOpenSettings = {
                                 viewModel.clearStatusMessage()
                                 navController.navigate("settings")
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
                             onUpdateLocation = viewModel::updateLocation,
                             onUseCurrentGps = viewModel::useCurrentDeviceLocation,
                             onSendTestNotification = viewModel::sendTestNotification,
+                            onCancelReminder = viewModel::cancelEventReminder,
                             onBack = { navController.popBackStack() }
                         )
                     }

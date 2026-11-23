@@ -33,6 +33,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LATITUDE = doublePreferencesKey("latitude")
         val LONGITUDE = doublePreferencesKey("longitude")
         val NOTIFIED_ALERT_IDS = stringSetPreferencesKey("notified_alert_ids")
+        val NIGHT_VISION_ENABLED = booleanPreferencesKey("night_vision_enabled")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -49,7 +50,8 @@ class UserPreferencesRepository(private val context: Context) {
             cityName = prefs[Keys.CITY_NAME] ?: "台北市",
             latitude = prefs[Keys.LATITUDE] ?: 25.0330,
             longitude = prefs[Keys.LONGITUDE] ?: 121.5654,
-            notifiedAlertIds = prefs[Keys.NOTIFIED_ALERT_IDS] ?: emptySet()
+            notifiedAlertIds = prefs[Keys.NOTIFIED_ALERT_IDS] ?: emptySet(),
+            nightVisionEnabled = prefs[Keys.NIGHT_VISION_ENABLED] ?: false
         )
     }
 
@@ -88,6 +90,10 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.LATITUDE] = latitude
             it[Keys.LONGITUDE] = longitude
         }
+    }
+
+    suspend fun setNightVisionEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.NIGHT_VISION_ENABLED] = enabled }
     }
 
     suspend fun markAlertNotified(alertId: String) {

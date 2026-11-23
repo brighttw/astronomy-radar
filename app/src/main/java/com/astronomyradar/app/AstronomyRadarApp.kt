@@ -4,6 +4,7 @@ import android.app.Application
 import com.astronomyradar.app.data.local.UserPreferencesRepository
 import com.astronomyradar.app.notification.RadarNotificationManager
 import com.astronomyradar.app.worker.DailyBriefingScheduler
+import com.astronomyradar.app.worker.EventReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,7 @@ class AstronomyRadarApp : Application() {
             if (prefs.highPriorityAlertsEnabled) {
                 DailyBriefingScheduler.scheduleAlertMonitor(this@AstronomyRadarApp)
             }
+            EventReminderScheduler.rescheduleAllActive(this@AstronomyRadarApp)
         }
     }
 }

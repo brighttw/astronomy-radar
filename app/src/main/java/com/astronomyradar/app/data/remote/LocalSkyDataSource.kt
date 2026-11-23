@@ -2,11 +2,16 @@ package com.astronomyradar.app.data.remote
 
 import com.astronomyradar.app.data.local.RadarDao
 import com.astronomyradar.app.data.local.TleCacheEntity
+import com.astronomyradar.app.data.model.HourlySkySlot
 import com.astronomyradar.app.data.model.LocalSkyObservation
 import kotlinx.serialization.Serializable
-import java.time.Instant
+import org.shredzone.commons.suncalc.MoonIllumination
+import org.shredzone.commons.suncalc.MoonPosition
+import org.shredzone.commons.suncalc.SunPosition
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 class LocalSkyDataSource(
@@ -21,8 +26,12 @@ class LocalSkyDataSource(
     @Serializable
     private data class HourlyDto(
         val time: List<String> = emptyList(),
-        val cloud_cover: List<Int> = emptyList()
+        val cloud_cover: List<Int> = emptyList(),
+        val relative_humidity_2m: List<Int> = emptyList(),
+        val visibility: List<Double> = emptyList()
     )
+
+    private val hourFmt = DateTimeFormatter.ofPattern("HH:mm")
 
     suspend fun fetchLocalSky(
         cityName: String,
@@ -33,7 +42,19 @@ class LocalSkyDataSource(
         val today = LocalDate.now(zoneId)
         val sunMoon = LocalAstronomyCalculator.computeSunMoon(today, latitude, longitude, zoneId)
 
-        val cloudCover = runCatching { fetchTonightCloudCover(latitude, longitude) }.getOrNull()
+        val hourlyDto = runCatching { fetchHourlyForecast(latitude, longitude) }.getOrNull()
+        val hourlySlots = buildTonightHourlySlots(hourlyDto, today, latitude, longitude, zoneId)
+
+        val cloudCover = hourlySlots
+            .filter { slot ->
+                val h = slot.hourText.substringBefore(":").toIntOrNull() ?: return@filter false
+                h >= 19 || h <= 2
+            }
+            .takeIf { it.isNotEmpty() }
+            ?.map { it.cloudCoverPercent }
+            ?.average()
+            ?.roundToInt()
+
         val rating = when {
             cloudCover == null -> "晴雨待查詢"
             cloudCover <= 20 -> "極佳（晴朗無雲）"
@@ -41,6 +62,19 @@ class LocalSkyDataSource(
             cloudCover <= 75 -> "普通（多雲間隙）"
             else -> "不佳（雲層偏厚）"
         }
+
+        val bestWindowText = if (hourlySlots.isNotEmpty()) {
+            StargazingScoreCalculator.findBestWindow(hourlySlots)
+        } else {
+            ""
+        }
+
+        val planets = PlanetVisibilityCalculator.computeTonightPlanets(
+            tonightDate = today,
+            latitude = latitude,
+            longitude = longitude,
+            zoneId = zoneId
+        )
 
         val tle = getOrRefreshTle()
         val passes = if (tle != null) {
@@ -68,23 +102,73 @@ class LocalSkyDataSource(
             moonsetText = sunMoon.moonsetText,
             cloudCoverPercent = cloudCover,
             stargazingRating = rating,
-            issPasses = passes
+            issPasses = passes,
+            bestWindowText = bestWindowText,
+            hourlySlots = hourlySlots,
+            planets = planets
         )
     }
 
-    private suspend fun fetchTonightCloudCover(latitude: Double, longitude: Double): Int? {
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=$latitude&longitude=$longitude&hourly=cloud_cover&timezone=Asia%2FTaipei&forecast_days=2"
+    private suspend fun fetchHourlyForecast(latitude: Double, longitude: Double): HourlyDto? {
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=$latitude&longitude=$longitude&hourly=cloud_cover,relative_humidity_2m,visibility&timezone=Asia%2FTaipei&forecast_days=2"
         val jsonText = fetcher(url)
-        val dto = HttpClientProvider.json.decodeFromString<OpenMeteoResponse>(jsonText)
-        val hourly = dto.hourly ?: return null
-        val tonightHours = hourly.time.indices.filter { idx ->
-            val t = hourly.time[idx]
-            val hour = t.substringAfter("T", "").take(2).toIntOrNull()
-            hour != null && (hour >= 19 || hour <= 2)
-        }.take(7)
-        if (tonightHours.isEmpty()) return null
-        val avg = tonightHours.mapNotNull { hourly.cloud_cover.getOrNull(it) }.average()
-        return if (avg.isNaN()) null else avg.roundToInt()
+        return HttpClientProvider.json.decodeFromString<OpenMeteoResponse>(jsonText).hourly
+    }
+
+    private fun buildTonightHourlySlots(
+        hourly: HourlyDto?,
+        today: LocalDate,
+        latitude: Double,
+        longitude: Double,
+        zoneId: ZoneId
+    ): List<HourlySkySlot> {
+        if (hourly == null) return emptyList()
+        val tomorrow = today.plusDays(1)
+        val slots = mutableListOf<HourlySkySlot>()
+
+        for (idx in hourly.time.indices) {
+            val ldt = runCatching { LocalDateTime.parse(hourly.time[idx]) }.getOrNull() ?: continue
+            val d = ldt.toLocalDate()
+            val h = ldt.hour
+            val isTonight = (d == today && h >= 18) || (d == tomorrow && h <= 5)
+            if (!isTonight) continue
+
+            val zdt = ldt.atZone(zoneId)
+            val instant = zdt.toInstant()
+            val cloud = hourly.cloud_cover.getOrNull(idx) ?: continue
+            val humidity = hourly.relative_humidity_2m.getOrNull(idx)
+            val visKm = hourly.visibility.getOrNull(idx)?.let { (it / 1000.0) }
+
+            val sunAlt = SunPosition.compute().on(instant).at(latitude, longitude).execute().altitude
+            val moonPos = MoonPosition.compute().on(instant).at(latitude, longitude).execute()
+            val moonIllum = (MoonIllumination.compute().on(instant).execute().fraction * 100.0)
+                .roundToInt().coerceIn(0, 100)
+
+            val score = StargazingScoreCalculator.computeHourlyScore(
+                cloudCoverPercent = cloud,
+                humidityPercent = humidity,
+                visibilityKm = visKm,
+                sunAltitudeDeg = sunAlt,
+                moonAltitudeDeg = moonPos.altitude,
+                moonIlluminationPercent = moonIllum
+            )
+
+            slots.add(
+                HourlySkySlot(
+                    hourText = ldt.format(hourFmt),
+                    epochMillis = instant.toEpochMilli(),
+                    cloudCoverPercent = cloud,
+                    humidityPercent = humidity,
+                    visibilityKm = visKm,
+                    moonAltitudeDeg = moonPos.altitude,
+                    moonIlluminationPercent = moonIllum,
+                    isAstronomicalNight = sunAlt <= -18.0,
+                    score = score,
+                    label = StargazingScoreCalculator.scoreLabel(score)
+                )
+            )
+        }
+        return slots
     }
 
     private suspend fun getOrRefreshTle(): Pair<String, String>? {

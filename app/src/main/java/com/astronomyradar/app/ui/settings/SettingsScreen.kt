@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
@@ -53,13 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.astronomyradar.app.data.local.UserPreferencesRepository.CategoryType
 import com.astronomyradar.app.ui.RadarUiState
-import com.astronomyradar.app.ui.theme.AuroraCyan
-import com.astronomyradar.app.ui.theme.DeepSpaceBg
-import com.astronomyradar.app.ui.theme.NebulaSurface
-import com.astronomyradar.app.ui.theme.StarGold
-import com.astronomyradar.app.ui.theme.StarlightBorder
-import com.astronomyradar.app.ui.theme.TextPrimary
-import com.astronomyradar.app.ui.theme.TextSecondary
+import com.astronomyradar.app.ui.theme.LocalRadarPalette
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private data class CityPreset(val name: String, val lat: Double, val lon: Double)
 
@@ -86,8 +84,10 @@ fun SettingsScreen(
     onUpdateLocation: (String, Double, Double) -> Unit,
     onUseCurrentGps: () -> Unit,
     onSendTestNotification: () -> Unit,
+    onCancelReminder: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val palette = LocalRadarPalette.current
     val prefs = uiState.prefs
     var showTimePicker by remember { mutableStateOf(false) }
     var customCity by remember(prefs.cityName) { mutableStateOf(prefs.cityName) }
@@ -101,16 +101,16 @@ fun SettingsScreen(
     }
 
     Scaffold(
-        containerColor = DeepSpaceBg,
+        containerColor = palette.background,
         topBar = {
             TopAppBar(
-                title = { Text("雷達設定", fontWeight = FontWeight.Bold, color = TextPrimary) },
+                title = { Text("雷達設定", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = TextPrimary)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = DeepSpaceBg)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.background)
             )
         }
     ) { innerPadding ->
@@ -126,7 +126,7 @@ fun SettingsScreen(
                 Text(
                     text = uiState.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = AuroraCyan
+                    color = palette.auroraCyan
                 )
             }
 
@@ -135,7 +135,7 @@ fun SettingsScreen(
                 if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Button(
                         onClick = onRequestNotificationPermission,
-                        colors = ButtonDefaults.buttonColors(containerColor = StarGold, contentColor = DeepSpaceBg),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.starGold, contentColor = palette.background),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("允許 Android 通知權限")
@@ -158,11 +158,11 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("晨報發送時間", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("晨報發送時間", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
                         Text(
                             text = "%02d:%02d".format(prefs.briefingHour, prefs.briefingMinute),
                             style = MaterialTheme.typography.titleMedium,
-                            color = StarGold,
+                            color = palette.starGold,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -186,6 +186,51 @@ fun SettingsScreen(
                     Icon(Icons.Default.NotificationsActive, contentDescription = null)
                     Spacer(modifier = Modifier.padding(4.dp))
                     Text("立即發送測試晨報通知")
+                }
+            }
+
+            // Subscribed event reminders section
+            SettingsCard("已訂閱事件提醒 (${uiState.reminders.size})") {
+                if (uiState.reminders.isEmpty()) {
+                    Text(
+                        text = "尚未訂閱個別事件提醒。可在首頁或觀星詳情中點擊鈴鐺圖示一鍵訂閱。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                } else {
+                    val fmt = remember {
+                        DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(ZoneId.of("Asia/Taipei"))
+                    }
+                    uiState.reminders.forEach { reminder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = reminder.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Text(
+                                    text = "提醒時間：${fmt.format(Instant.ofEpochMilli(reminder.triggerEpochMillis))}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.auroraCyan
+                                )
+                            }
+                            IconButton(onClick = { onCancelReminder(reminder.eventId) }) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "取消提醒",
+                                    tint = palette.alertCoral
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -228,7 +273,7 @@ fun SettingsScreen(
                 Text(
                     text = "目前：${prefs.cityName} (${"%.4f".format(prefs.latitude)}, ${"%.4f".format(prefs.longitude)})",
                     style = MaterialTheme.typography.bodySmall,
-                    color = AuroraCyan
+                    color = palette.auroraCyan
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -292,7 +337,7 @@ fun SettingsScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = StarGold, contentColor = DeepSpaceBg)
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.starGold, contentColor = palette.background)
                 ) {
                     Text("套用自訂座標")
                 }
@@ -303,12 +348,12 @@ fun SettingsScreen(
                 runCatching {
                     val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
                     "天文雷達 v${pInfo.versionName} (build ${pInfo.longVersionCode})"
-                }.getOrDefault("天文雷達 v1.0.0")
+                }.getOrDefault("天文雷達 v1.1.0")
             }
             Text(
                 text = versionLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = palette.textSecondary,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
         }
@@ -340,14 +385,15 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+    val palette = LocalRadarPalette.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = NebulaSurface),
-        border = BorderStroke(1.dp, StarlightBorder)
+        colors = CardDefaults.cardColors(containerColor = palette.surface),
+        border = BorderStroke(1.dp, palette.border)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = StarGold)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.starGold)
             Spacer(modifier = Modifier.height(10.dp))
             content()
         }
@@ -361,6 +407,7 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = LocalRadarPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -369,8 +416,8 @@ private fun SettingSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }

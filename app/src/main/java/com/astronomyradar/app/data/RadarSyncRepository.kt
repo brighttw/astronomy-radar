@@ -30,7 +30,8 @@ class RadarSyncRepository(
     private val newsSource: SpaceNewsDataSource = SpaceNewsDataSource(),
     private val launchSource: RocketLaunchDataSource = RocketLaunchDataSource(),
     private val weatherSource: SpaceWeatherDataSource = SpaceWeatherDataSource(),
-    private val localSkySource: LocalSkyDataSource = LocalSkyDataSource(radarDao)
+    private val localSkySource: LocalSkyDataSource = LocalSkyDataSource(radarDao),
+    private val onSnapshotSaved: (suspend () -> Unit)? = null
 ) {
 
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -236,6 +237,7 @@ class RadarSyncRepository(
                 updatedAtEpochMillis = now
             )
         )
+        runCatching { onSnapshotSaved?.invoke() }
         snapshot
     }
 }

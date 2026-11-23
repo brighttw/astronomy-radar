@@ -59,7 +59,35 @@ data class IssPass(
     val durationMinutes: Int,
     val maxElevationDeg: Int,
     val startDirection: String,
-    val endDirection: String
+    val endDirection: String,
+    val startEpochMillis: Long = 0L
+)
+
+@Serializable
+data class HourlySkySlot(
+    val hourText: String,
+    val epochMillis: Long,
+    val cloudCoverPercent: Int,
+    val humidityPercent: Int?,
+    val visibilityKm: Double?,
+    val moonAltitudeDeg: Double,
+    val moonIlluminationPercent: Int,
+    val isAstronomicalNight: Boolean,
+    val score: Int,
+    val label: String
+)
+
+@Serializable
+data class PlanetVisibility(
+    val nameZh: String,
+    val symbol: String,
+    val isVisibleTonight: Boolean,
+    val riseTimeText: String,
+    val setTimeText: String,
+    val maxAltitudeDeg: Int,
+    val bestWindowText: String,
+    val directionText: String,
+    val magnitudeText: String
 )
 
 @Serializable
@@ -76,7 +104,10 @@ data class LocalSkyObservation(
     val moonsetText: String,
     val cloudCoverPercent: Int?,
     val stargazingRating: String,
-    val issPasses: List<IssPass>
+    val issPasses: List<IssPass>,
+    val bestWindowText: String = "",
+    val hourlySlots: List<HourlySkySlot> = emptyList(),
+    val planets: List<PlanetVisibility> = emptyList()
 )
 
 @Serializable
@@ -135,5 +166,6 @@ data class UserPreferences(
     val cityName: String = "台北市",
     val latitude: Double = 25.0330,
     val longitude: Double = 121.5654,
-    val notifiedAlertIds: Set<String> = emptySet()
+    val notifiedAlertIds: Set<String> = emptySet(),
+    val nightVisionEnabled: Boolean = false
 )

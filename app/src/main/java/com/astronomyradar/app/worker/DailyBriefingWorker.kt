@@ -7,6 +7,7 @@ import com.astronomyradar.app.data.RadarSyncRepository
 import com.astronomyradar.app.data.local.RadarDatabase
 import com.astronomyradar.app.data.local.UserPreferencesRepository
 import com.astronomyradar.app.notification.RadarNotificationManager
+import com.astronomyradar.app.widget.RadarGlanceWidgetUpdater
 
 class DailyBriefingWorker(
     appContext: Context,
@@ -22,7 +23,11 @@ class DailyBriefingWorker(
         }
 
         val dao = RadarDatabase.getInstance(applicationContext).radarDao()
-        val repo = RadarSyncRepository(dao, prefsRepo)
+        val repo = RadarSyncRepository(
+            radarDao = dao,
+            prefsRepo = prefsRepo,
+            onSnapshotSaved = { RadarGlanceWidgetUpdater.updateAll(applicationContext) }
+        )
 
         val snapshot = runCatching { repo.syncAll(prefs) }.getOrNull()
         if (snapshot != null) {
