@@ -11,18 +11,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,11 +52,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.astronomyradar.app.data.local.UserPreferencesRepository.CategoryType
 import com.astronomyradar.app.ui.RadarUiState
-import com.astronomyradar.app.ui.theme.LocalRadarPalette
+import com.astronomyradar.app.ui.theme.RadarSpacing
+import com.astronomyradar.app.ui.theme.RadarTheme
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -87,7 +91,7 @@ fun SettingsScreen(
     onCancelReminder: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    val palette = LocalRadarPalette.current
+    val ext = RadarTheme.extendedColors
     val prefs = uiState.prefs
     var showTimePicker by remember { mutableStateOf(false) }
     var customCity by remember(prefs.cityName) { mutableStateOf(prefs.cityName) }
@@ -101,16 +105,28 @@ fun SettingsScreen(
     }
 
     Scaffold(
-        containerColor = palette.background,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("雷達設定", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
+                title = {
+                    Text(
+                        text = "雷達設定",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.textPrimary)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.background)
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
             )
         }
     ) { innerPadding ->
@@ -119,14 +135,14 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(RadarSpacing.MD),
+            verticalArrangement = Arrangement.spacedBy(RadarSpacing.MD)
         ) {
             if (!uiState.statusMessage.isNullOrBlank()) {
                 Text(
                     text = uiState.statusMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.auroraCyan
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -135,8 +151,14 @@ fun SettingsScreen(
                 if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Button(
                         onClick = onRequestNotificationPermission,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.starGold, contentColor = palette.background),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("允許 Android 通知權限")
                     }
@@ -153,20 +175,28 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = RadarSpacing.XS),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("晨報發送時間", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                        Text(
+                            text = "晨報發送時間",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             text = "%02d:%02d".format(prefs.briefingHour, prefs.briefingMinute),
                             style = MaterialTheme.typography.titleMedium,
-                            color = palette.starGold,
+                            color = ext.liveAccent,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    OutlinedButton(onClick = { showTimePicker = true }) {
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
                         Text("更改時間")
                     }
                 }
@@ -178,13 +208,16 @@ fun SettingsScreen(
                     onCheckedChange = onToggleHighPriorityAlerts
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(RadarSpacing.XS))
                 OutlinedButton(
                     onClick = onSendTestNotification,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = null)
-                    Spacer(modifier = Modifier.padding(4.dp))
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(RadarSpacing.XS))
                     Text("立即發送測試晨報通知")
                 }
             }
@@ -195,7 +228,7 @@ fun SettingsScreen(
                     Text(
                         text = "尚未訂閱個別事件提醒。可在首頁或觀星詳情中點擊鈴鐺圖示一鍵訂閱。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     val fmt = remember {
@@ -205,7 +238,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = RadarSpacing.XXS),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -214,19 +247,22 @@ fun SettingsScreen(
                                     text = reminder.title,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "提醒時間：${fmt.format(Instant.ofEpochMilli(reminder.triggerEpochMillis))}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = palette.auroraCyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            IconButton(onClick = { onCancelReminder(reminder.eventId) }) {
+                            IconButton(
+                                onClick = { onCancelReminder(reminder.eventId) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.DeleteOutline,
+                                    imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "取消提醒",
-                                    tint = palette.alertCoral
+                                    tint = MaterialTheme.colorScheme.error
                                 )
                             }
                         }
@@ -273,13 +309,13 @@ fun SettingsScreen(
                 Text(
                     text = "目前：${prefs.cityName} (${"%.4f".format(prefs.latitude)}, ${"%.4f".format(prefs.longitude)})",
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.auroraCyan
+                    color = MaterialTheme.colorScheme.primary
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(RadarSpacing.XS))
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(RadarSpacing.XS),
+                    verticalArrangement = Arrangement.spacedBy(RadarSpacing.XXS)
                 ) {
                     TaiwanPresets.forEach { preset ->
                         FilterChip(
@@ -295,10 +331,13 @@ fun SettingsScreen(
                     onClick = {
                         locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Icon(Icons.Default.LocationOn, contentDescription = null)
-                    Spacer(modifier = Modifier.padding(4.dp))
+                    Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(RadarSpacing.XS))
                     Text("使用目前位置（單次前景定位）")
                 }
 
@@ -310,8 +349,8 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.height(RadarSpacing.XS))
+                Row(horizontalArrangement = Arrangement.spacedBy(RadarSpacing.XS)) {
                     OutlinedTextField(
                         value = customLat,
                         onValueChange = { customLat = it },
@@ -327,7 +366,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(RadarSpacing.XS))
                 Button(
                     onClick = {
                         val lat = customLat.toDoubleOrNull()
@@ -336,14 +375,20 @@ fun SettingsScreen(
                             onUpdateLocation(customCity.trim(), lat, lon)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.starGold, contentColor = palette.background)
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
                     Text("套用自訂座標")
                 }
             }
 
-            val context = androidx.compose.ui.platform.LocalContext.current
+            val context = LocalContext.current
             val versionLabel = remember {
                 runCatching {
                     val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -353,7 +398,7 @@ fun SettingsScreen(
             Text(
                 text = versionLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.textSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
         }
@@ -385,15 +430,20 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsCard(title: String, content: @Composable () -> Unit) {
-    val palette = LocalRadarPalette.current
+    val ext = RadarTheme.extendedColors
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = palette.surface),
-        border = BorderStroke(1.dp, palette.border)
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, ext.border),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (ext.isDark) 0.dp else 1.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = palette.starGold)
+        Column(modifier = Modifier.padding(RadarSpacing.MD)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
             Spacer(modifier = Modifier.height(10.dp))
             content()
         }
@@ -407,7 +457,6 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    val palette = LocalRadarPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -415,9 +464,21 @@ private fun SettingSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = RadarSpacing.SM)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
