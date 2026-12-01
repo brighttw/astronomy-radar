@@ -2,6 +2,7 @@ package com.astronomyradar.app.ui.today
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -55,6 +58,8 @@ fun StargazingDetailSheet(
     sky: LocalSkyObservation,
     subscribedEventIds: Set<String>,
     onToggleReminder: (eventId: String, eventType: String, title: String, subtitle: String, eventEpochMillis: Long) -> Unit,
+    onOpenSkyFinder: (String) -> Unit = {},
+    onOpenDarkSkyTab: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val ext = RadarTheme.extendedColors
@@ -166,6 +171,39 @@ fun StargazingDetailSheet(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(RadarSpacing.SM))
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenDarkSkyTab)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = RadarSpacing.SM, vertical = RadarSpacing.SM),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(RadarSpacing.XS)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Landscape,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "查看 7 晚三層雲量、露點與台灣暗空熱點 PK →",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(color = ext.border)
@@ -196,7 +234,10 @@ fun StargazingDetailSheet(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(RadarSpacing.XS)) {
                         sky.planets.forEach { planet ->
-                            PlanetRow(planet)
+                            PlanetRow(
+                                planet = planet,
+                                onFindInSky = { onOpenSkyFinder("planet_${planet.nameZh}") }
+                            )
                         }
                     }
                 }
@@ -206,19 +247,35 @@ fun StargazingDetailSheet(
 
             // ISS Passes with Reminder & Calendar
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.SatelliteAlt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "未來 24 小時 ISS 可見過境（前 15 分提醒）",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.SatelliteAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "未來 24 小時 ISS 可見過境（前 15 分提醒）",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    IconButton(
+                        onClick = { onOpenSkyFinder("sat_iss") },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Explore,
+                            contentDescription = "在尋星雷達追蹤 ISS",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(RadarSpacing.XS))
                 if (sky.issPasses.isEmpty()) {
@@ -368,7 +425,10 @@ private fun HourlySlotBar(slot: HourlySkySlot) {
 }
 
 @Composable
-private fun PlanetRow(planet: PlanetVisibility) {
+private fun PlanetRow(
+    planet: PlanetVisibility,
+    onFindInSky: () -> Unit
+) {
     val ext = RadarTheme.extendedColors
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -407,18 +467,30 @@ private fun PlanetRow(planet: PlanetVisibility) {
                 }
             }
             if (planet.isVisibleTonight) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "最高 ${planet.maxAltitudeDeg}°",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = planet.magnitudeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ext.liveAccent
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "最高 ${planet.maxAltitudeDeg}°",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = planet.magnitudeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.liveAccent
+                        )
+                    }
+                    IconButton(
+                        onClick = onFindInSky,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Explore,
+                            contentDescription = "在尋星雷達定位${planet.nameZh}",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }

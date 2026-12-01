@@ -27,6 +27,8 @@ object PlanetVisibilityCalculator {
     private const val RAD2DEG = 180.0 / PI
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
 
+    val PLANET_NAMES_ZH: List<String> = listOf("水星", "金星", "火星", "木星", "土星")
+
     private data class OrbitalElements(
         val nameZh: String,
         val symbol: String,
@@ -159,7 +161,7 @@ object PlanetVisibilityCalculator {
         }
     }
 
-    internal fun computeHorizontal(
+    fun computeHorizontal(
         planetNameZh: String,
         instant: Instant,
         latitude: Double,
@@ -255,7 +257,7 @@ object PlanetVisibilityCalculator {
         return doubleArrayOf(xEcl, yEcl, zEcl)
     }
 
-    private fun azimuthToDirection(azDeg: Double): String {
+    fun azimuthToDirection(azDeg: Double): String {
         val dirs = listOf("北", "東北", "東", "東南", "南", "西南", "西", "西北")
         val idx = (((azDeg + 22.5) % 360.0) / 45.0).toInt()
         return dirs[idx % dirs.size]

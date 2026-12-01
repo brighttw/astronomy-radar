@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -77,7 +78,9 @@ fun TodayScreen(
     onToggleNightVision: () -> Unit,
     onToggleReminder: (eventId: String, eventType: String, title: String, subtitle: String, eventEpochMillis: Long) -> Unit,
     onClearStatusMessage: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenSkyFinder: (String) -> Unit = {},
+    onOpenDarkSkyTab: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ext = RadarTheme.extendedColors
@@ -101,6 +104,7 @@ fun TodayScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -465,6 +469,14 @@ fun TodayScreen(
             sky = snapshot.localSky,
             subscribedEventIds = subscribedIds,
             onToggleReminder = onToggleReminder,
+            onOpenSkyFinder = { targetId ->
+                showStargazingSheet = false
+                onOpenSkyFinder(targetId)
+            },
+            onOpenDarkSkyTab = {
+                showStargazingSheet = false
+                onOpenDarkSkyTab()
+            },
             onDismiss = { showStargazingSheet = false }
         )
     }

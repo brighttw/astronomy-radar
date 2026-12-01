@@ -69,6 +69,30 @@ object IssPassCalculator {
         }.getOrNull()
     }
 
+    data class SatelliteLookAngle(
+        val altitudeDeg: Double,
+        val azimuthDeg: Double,
+        val directionText: String,
+        val isSunlit: Boolean
+    )
+
+    fun computeCurrentPosition(
+        line1: String,
+        line2: String,
+        time: Instant = Instant.now(),
+        latitude: Double,
+        longitude: Double
+    ): SatelliteLookAngle? {
+        val tle = parseTle(line1, line2) ?: return null
+        val (elDeg, azDeg, satPosKm) = computeLookAngles(tle, time, latitude, longitude)
+        return SatelliteLookAngle(
+            altitudeDeg = elDeg,
+            azimuthDeg = azDeg,
+            directionText = azimuthToDirection(azDeg),
+            isSunlit = isSatelliteSunlit(satPosKm, time)
+        )
+    }
+
     fun predictVisiblePasses(
         line1: String,
         line2: String,
