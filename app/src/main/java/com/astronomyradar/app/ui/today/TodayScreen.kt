@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Brightness2
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -80,7 +81,8 @@ fun TodayScreen(
     onClearStatusMessage: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSkyFinder: (String) -> Unit = {},
-    onOpenDarkSkyTab: () -> Unit = {}
+    onOpenDarkSkyTab: () -> Unit = {},
+    scrollToApodTick: Int = 0
 ) {
     val context = LocalContext.current
     val ext = RadarTheme.extendedColors
@@ -89,6 +91,7 @@ fun TodayScreen(
     val subscribedIds = remember(uiState.reminders) { uiState.reminders.map { it.eventId }.toSet() }
     var showStargazingSheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
 
     LaunchedEffect(uiState.statusMessage) {
         val msg = uiState.statusMessage
@@ -100,6 +103,19 @@ fun TodayScreen(
 
     val heroData = remember(snapshot, prefs.showRocketLaunches, prefs.showPhenomenaAndApod, subscribedIds) {
         buildHeroCountdownData(snapshot, prefs.showRocketLaunches, prefs.showPhenomenaAndApod, subscribedIds)
+    }
+
+    LaunchedEffect(scrollToApodTick, snapshot?.apod, prefs.showPhenomenaAndApod) {
+        if (scrollToApodTick > 0 && prefs.showPhenomenaAndApod && snapshot?.apod != null) {
+            var apodIndex = 0
+            if (uiState.isRefreshing) apodIndex++
+            if (snapshot.provenances.isNotEmpty()) apodIndex++
+            if (snapshot.sourceErrors.isNotEmpty()) apodIndex++
+            if (heroData != null) apodIndex++
+            if (prefs.showLocalSky || prefs.showSpaceWeather) apodIndex++
+            if (prefs.showLocalSky && snapshot.localSky != null) apodIndex++
+            listState.animateScrollToItem(apodIndex)
+        }
     }
 
     Scaffold(
@@ -171,6 +187,7 @@ fun TodayScreen(
                 )
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(RadarSpacing.MD),
                     verticalArrangement = Arrangement.spacedBy(RadarSpacing.MD)

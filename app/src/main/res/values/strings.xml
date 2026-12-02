@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">天文雷達</string>
+    <string name="widget_radar_label">天文雷達 · 今晚觀星</string>
+    <string name="widget_apod_label">每日一天文圖 (APOD)</string>
+    <string name="widget_apod_description">在桌面顯示每日一天文圖與圖說</string>
 </resources>

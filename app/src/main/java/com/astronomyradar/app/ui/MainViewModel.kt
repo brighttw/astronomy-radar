@@ -93,6 +93,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val next = !uiState.value.prefs.nightVisionEnabled
             prefsRepo.setNightVisionEnabled(next)
+            runCatching { RadarGlanceWidgetUpdater.updateAll(getApplication()) }
             statusMessageFlow.value = if (next) "已開啟紅光護眼模式（保護暗適應）" else "已切回深空標準模式"
         }
     }

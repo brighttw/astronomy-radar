@@ -85,10 +85,31 @@ import kotlinx.coroutines.flow.first
 object RadarGlanceWidgetUpdater {
     suspend fun updateAll(context: Context) {
         val manager = GlanceAppWidgetManager(context)
-        val ids = manager.getGlanceIds(RadarGlanceWidget::class.java)
-        val widget = RadarGlanceWidget()
-        ids.forEach { id ->
-            widget.update(context, id)
+        runCatching {
+            val ids = manager.getGlanceIds(RadarGlanceWidget::class.java)
+            val widget = RadarGlanceWidget()
+            ids.forEach { id ->
+                widget.update(context, id)
+            }
+        }
+        runCatching {
+            val apodIds = manager.getGlanceIds(ApodGlanceWidget::class.java)
+            if (apodIds.isNotEmpty()) {
+                val snapshot = runCatching {
+                    val entity = RadarDatabase.getInstance(context).radarDao().getLatestSnapshot()
+                    entity?.let {
+                        HttpClientProvider.json.decodeFromString<DailyRadarSnapshot>(it.payloadJson)
+                    }
+                }.getOrNull()
+                val apod = snapshot?.apod
+                if (apod != null && apod.mediaType == "image" && apod.imageUrl.isNotBlank()) {
+                    ApodWidgetImageCache.prefetchIfNeeded(context, apod.imageUrl)
+                }
+                val apodWidget = ApodGlanceWidget()
+                apodIds.forEach { id ->
+                    apodWidget.update(context, id)
+                }
+            }
         }
     }
 }

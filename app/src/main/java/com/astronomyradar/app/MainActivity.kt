@@ -1,6 +1,7 @@
 package com.astronomyradar.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,8 +70,27 @@ private val RADAR_TABS = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_OPEN_TARGET = "extra_open_target"
+        const val OPEN_TARGET_APOD = "apod"
+    }
+
+    private var openApodRequestTick by mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getStringExtra(EXTRA_OPEN_TARGET) == OPEN_TARGET_APOD) {
+            openApodRequestTick++
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getStringExtra(EXTRA_OPEN_TARGET) == OPEN_TARGET_APOD) {
+            openApodRequestTick++
+        }
         enableEdgeToEdge()
         setContent {
             val mainViewModel: MainViewModel = viewModel()
@@ -121,6 +142,12 @@ class MainActivity : ComponentActivity() {
                         }
                         launchSingleTop = true
                         restoreState = true
+                    }
+                }
+
+                LaunchedEffect(openApodRequestTick) {
+                    if (openApodRequestTick > 0) {
+                        navigateToTab("today")
                     }
                 }
 
@@ -189,7 +216,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenDarkSkyTab = {
                                     navigateToTab("dark_sky")
-                                }
+                                },
+                                scrollToApodTick = openApodRequestTick
                             )
                         }
                         composable("dark_sky") {
