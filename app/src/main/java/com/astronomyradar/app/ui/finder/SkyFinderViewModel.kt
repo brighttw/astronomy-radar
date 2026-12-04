@@ -32,7 +32,10 @@ data class SkyFinderUiState(
     val prefs: UserPreferences = UserPreferences(),
     val selectedTarget: LiveSkyTargetPosition? = null,
     val allTargets: List<LiveSkyTargetPosition> = emptyList(),
-    val hasIssTle: Boolean = false
+    val hasIssTle: Boolean = false,
+    val calibration: SkyOrientationMath.ArCalibrationState = SkyOrientationMath.ArCalibrationState(),
+    val hasActiveCalibration: Boolean = false,
+    val arBackdropDimAlpha: Float = 0.22f
 )
 
 class SkyFinderViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,6 +43,8 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
     private val dao = RadarDatabase.getInstance(application).radarDao()
 
     private val selectedTargetIdFlow = MutableStateFlow("planet_木星")
+    private val calibrationFlow = MutableStateFlow(SkyOrientationMath.ArCalibrationState())
+    private val backdropDimFlow = MutableStateFlow(0.22f)
 
     private val tickerFlow: Flow<Instant> = flow {
         while (currentCoroutineContext().isActive) {
@@ -51,8 +56,10 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<SkyFinderUiState> = combine(
         prefsRepo.preferencesFlow,
         selectedTargetIdFlow,
-        tickerFlow
-    ) { prefs, selectedId, now ->
+        tickerFlow,
+        calibrationFlow,
+        backdropDimFlow
+    ) { prefs, selectedId, now, calibration, dimAlpha ->
         val tle = dao.getTle(25544)
         val targets = computeAllLiveTargets(
             now = now,
@@ -67,7 +74,10 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
             prefs = prefs,
             selectedTarget = selected,
             allTargets = targets,
-            hasIssTle = tle != null
+            hasIssTle = tle != null,
+            calibration = calibration,
+            hasActiveCalibration = !calibration.isDefault,
+            arBackdropDimAlpha = dimAlpha
         )
     }.stateIn(
         scope = viewModelScope,
@@ -77,6 +87,30 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectTarget(targetId: String) {
         selectedTargetIdFlow.value = targetId
+    }
+
+    fun calibrateZenith(rawBackRayTrueEnu: SkyOrientationMath.Vec3): Boolean {
+        val correction = SkyOrientationMath.computeZenithCorrectionMatrix(rawBackRayTrueEnu) ?: return false
+        calibrationFlow.value = calibrationFlow.value.copy(zenithCorrection = correction)
+        return true
+    }
+
+    fun adjustManualAlignment(deltaAzDeg: Double, deltaAltDeg: Double) {
+        val cur = calibrationFlow.value
+        val nextAz = ((cur.azimuthOffsetDeg + deltaAzDeg + 540.0) % 360.0) - 180.0
+        val nextAlt = (cur.altitudeOffsetDeg + deltaAltDeg).coerceIn(-30.0, 30.0)
+        calibrationFlow.value = cur.copy(
+            azimuthOffsetDeg = nextAz,
+            altitudeOffsetDeg = nextAlt
+        )
+    }
+
+    fun resetCalibration() {
+        calibrationFlow.value = SkyOrientationMath.ArCalibrationState()
+    }
+
+    fun setArBackdropDimAlpha(alpha: Float) {
+        backdropDimFlow.value = alpha.coerceIn(0f, 0.75f)
     }
 
     private fun computeAllLiveTargets(

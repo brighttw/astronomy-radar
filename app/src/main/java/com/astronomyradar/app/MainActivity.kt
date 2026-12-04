@@ -104,13 +104,20 @@ class MainActivity : ComponentActivity() {
             val passportState by passportViewModel.uiState.collectAsStateWithLifecycle()
 
             var pendingLogDraft by remember { mutableStateOf<ObservationLogDraft?>(null) }
+            var isArFullscreen by remember { mutableStateOf(false) }
 
             AstronomyRadarTheme(nightVisionEnabled = uiState.prefs.nightVisionEnabled) {
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
-                val showBottomBar = RADAR_TABS.any { it.route == currentRoute }
+                val showBottomBar = RADAR_TABS.any { it.route == currentRoute } && !isArFullscreen
                 val ext = RadarTheme.extendedColors
+
+                LaunchedEffect(currentRoute) {
+                    if (currentRoute != "finder" && isArFullscreen) {
+                        isArFullscreen = false
+                    }
+                }
 
                 var hasNotifPermission by remember {
                     mutableStateOf(
@@ -197,7 +204,7 @@ class MainActivity : ComponentActivity() {
                     NavHost(
                         navController = navController,
                         startDestination = "today",
-                        modifier = Modifier.padding(outerPadding)
+                        modifier = if (isArFullscreen && currentRoute == "finder") Modifier else Modifier.padding(outerPadding)
                     ) {
                         composable("today") {
                             TodayScreen(
@@ -238,10 +245,16 @@ class MainActivity : ComponentActivity() {
                         composable("finder") {
                             SkyFinderScreen(
                                 uiState = skyFinderState,
+                                isArMode = isArFullscreen,
+                                onArModeChange = { isArFullscreen = it },
                                 onSelectTarget = skyFinderViewModel::selectTarget,
                                 onLogTarget = { draft -> pendingLogDraft = draft },
                                 onToggleNightVision = { mainViewModel.toggleNightVision() },
-                                onOpenSettings = { navController.navigate("settings") }
+                                onOpenSettings = { navController.navigate("settings") },
+                                onCalibrateZenith = skyFinderViewModel::calibrateZenith,
+                                onAdjustManualAlignment = skyFinderViewModel::adjustManualAlignment,
+                                onResetCalibration = skyFinderViewModel::resetCalibration,
+                                onBackdropDimChange = skyFinderViewModel::setArBackdropDimAlpha
                             )
                         }
                         composable("passport") {

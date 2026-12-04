@@ -93,7 +93,11 @@ data class RadarExtendedColors(
     val onErrorContainer: Color,
     val textMuted: Color,
     val isDark: Boolean,
-    val isNightVision: Boolean
+    val isNightVision: Boolean,
+    val arBackdropScrim: Color,
+    val arHudOverlayBg: Color,
+    val arHorizonLine: Color,
+    val arSecondaryStar: Color
 )
 
 val DarkRadarExtendedColors = RadarExtendedColors(
@@ -113,7 +117,11 @@ val DarkRadarExtendedColors = RadarExtendedColors(
     onErrorContainer = OnAlertCoralContainer,
     textMuted = TextMutedDark,
     isDark = true,
-    isNightVision = false
+    isNightVision = false,
+    arBackdropScrim = DeepSpaceBg,
+    arHudOverlayBg = DeepSpaceBg,
+    arHorizonLine = NebulaCyan,
+    arSecondaryStar = TextPrimaryDark
 )
 
 val LightRadarExtendedColors = RadarExtendedColors(
@@ -133,7 +141,11 @@ val LightRadarExtendedColors = RadarExtendedColors(
     onErrorContainer = OnAlertCoralContainerLight,
     textMuted = TextMutedLight,
     isDark = false,
-    isNightVision = false
+    isNightVision = false,
+    arBackdropScrim = DeepSpaceBg,
+    arHudOverlayBg = DeepSpaceBg,
+    arHorizonLine = NebulaCyan,
+    arSecondaryStar = TextPrimaryDark
 )
 
 val NightVisionExtendedColors = RadarExtendedColors(
@@ -153,7 +165,11 @@ val NightVisionExtendedColors = RadarExtendedColors(
     onErrorContainer = Color(0xFFFF6B6B),
     textMuted = NightVisionTextSecondary,
     isDark = true,
-    isNightVision = true
+    isNightVision = true,
+    arBackdropScrim = Color(0xFF1A0000),
+    arHudOverlayBg = NightVisionSurface,
+    arHorizonLine = NightVisionPrimary,
+    arSecondaryStar = NightVisionTextPrimary
 )
 
 val LocalRadarExtendedColors = staticCompositionLocalOf { DarkRadarExtendedColors }

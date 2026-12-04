@@ -6,11 +6,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
+import android.view.Surface
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,10 +22,25 @@ import androidx.compose.ui.platform.LocalContext
 data class SkyOrientationUiState(
     val azimuthDeg: Double,
     val altitudeDeg: Double,
+    val rollDeg: Double,
+    val rotationMatrixTrueEnu: List<Float>,
+    val rawBackRayTrueEnu: SkyOrientationMath.Vec3,
     val hasHardwareSensor: Boolean,
     val needsCalibration: Boolean,
     val isManualMode: Boolean
 )
+
+@Suppress("DEPRECATION")
+private fun currentDisplayRotation(context: Context): Int {
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display?.rotation ?: Surface.ROTATION_0
+        } else {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }
+    }.getOrDefault(Surface.ROTATION_0)
+}
 
 @Composable
 fun rememberSkyOrientationState(
@@ -31,7 +48,8 @@ fun rememberSkyOrientationState(
     longitude: Double,
     manualModeRequested: Boolean,
     manualAzimuthDeg: Double,
-    manualAltitudeDeg: Double
+    manualAltitudeDeg: Double,
+    calibration: SkyOrientationMath.ArCalibrationState = SkyOrientationMath.ArCalibrationState()
 ): SkyOrientationUiState {
     val context = LocalContext.current
     val sensorManager = remember(context) {
@@ -50,8 +68,9 @@ fun rememberSkyOrientationState(
     val hasHardwareSensor = rotationSensor != null || (accelSensor != null && magSensor != null)
     val effectiveManual = manualModeRequested || !hasHardwareSensor
 
-    var sensorAzimuth by remember { mutableDoubleStateOf(180.0) }
-    var sensorAltitude by remember { mutableDoubleStateOf(40.0) }
+    var rawSensorMatrixTrue by remember {
+        mutableStateOf(SkyOrientationMath.buildManualRotationMatrix(180.0, 40.0).toList())
+    }
     var needsCalibration by remember { mutableStateOf(false) }
 
     val declinationDeg = remember(latitude, longitude) {
@@ -69,7 +88,7 @@ fun rememberSkyOrientationState(
         if (sensorManager == null || !hasHardwareSensor || effectiveManual) {
             onDispose { }
         } else {
-            var smoothedVec: SkyOrientationMath.Vec3? = null
+            var smoothedQuat: SkyOrientationMath.Quaternion? = null
             val rotationMatrix = FloatArray(9)
             val accelReading = FloatArray(3)
             val magReading = FloatArray(3)
@@ -78,33 +97,36 @@ fun rememberSkyOrientationState(
 
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
-                    val rawVec = when (event.sensor.type) {
+                    val hasMatrix = when (event.sensor.type) {
                         Sensor.TYPE_ROTATION_VECTOR -> {
                             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                            SkyOrientationMath.rotationMatrixToBackRayEnu(rotationMatrix)
+                            true
                         }
                         Sensor.TYPE_ACCELEROMETER -> {
                             System.arraycopy(event.values, 0, accelReading, 0, 3)
                             hasAccel = true
-                            if (!hasMag) return
-                            if (!SensorManager.getRotationMatrix(rotationMatrix, null, accelReading, magReading)) return
-                            SkyOrientationMath.rotationMatrixToBackRayEnu(rotationMatrix)
+                            hasMag && SensorManager.getRotationMatrix(rotationMatrix, null, accelReading, magReading)
                         }
                         Sensor.TYPE_MAGNETIC_FIELD -> {
                             System.arraycopy(event.values, 0, magReading, 0, 3)
                             hasMag = true
-                            if (!hasAccel) return
-                            if (!SensorManager.getRotationMatrix(rotationMatrix, null, accelReading, magReading)) return
-                            SkyOrientationMath.rotationMatrixToBackRayEnu(rotationMatrix)
+                            hasAccel && SensorManager.getRotationMatrix(rotationMatrix, null, accelReading, magReading)
                         }
-                        else -> return
+                        else -> false
                     }
+                    if (!hasMatrix) return
 
-                    val nextVec = SkyOrientationMath.smoothUnitVector(smoothedVec, rawVec)
-                    smoothedVec = nextVec
-                    val angles = SkyOrientationMath.enuVectorToAngles(nextVec, declinationDeg)
-                    sensorAzimuth = angles.azimuthDeg
-                    sensorAltitude = angles.altitudeDeg
+                    val remapped = SkyOrientationMath.remapRotationMatrixForDisplay(
+                        rotationMatrix,
+                        currentDisplayRotation(context)
+                    )
+                    val rTrueRaw = SkyOrientationMath.rotationMatrixMagToTrueEnu(remapped, declinationDeg)
+                    val qNext = SkyOrientationMath.slerpQuaternion(
+                        previous = smoothedQuat,
+                        current = SkyOrientationMath.rotationMatrixToQuaternion(rTrueRaw)
+                    )
+                    smoothedQuat = qNext
+                    rawSensorMatrixTrue = SkyOrientationMath.quaternionToRotationMatrix(qNext).toList()
                 }
 
                 override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
@@ -132,21 +154,38 @@ fun rememberSkyOrientationState(
         }
     }
 
-    return if (effectiveManual) {
+    return remember(
+        effectiveManual,
+        hasHardwareSensor,
+        manualAzimuthDeg,
+        manualAltitudeDeg,
+        rawSensorMatrixTrue,
+        needsCalibration,
+        calibration
+    ) {
+        val baseArray = if (effectiveManual) {
+            SkyOrientationMath.buildManualRotationMatrix(
+                azimuthDeg = ((manualAzimuthDeg % 360.0) + 360.0) % 360.0,
+                altitudeDeg = manualAltitudeDeg.coerceIn(-90.0, 90.0)
+            )
+        } else {
+            rawSensorMatrixTrue.toFloatArray()
+        }
+        val rawBackRay = SkyOrientationMath.rotationMatrixToBackRayEnu(baseArray)
+        val calibratedArray = SkyOrientationMath.applyCalibration(baseArray, calibration)
+        val calibratedBackRay = SkyOrientationMath.rotationMatrixToBackRayEnu(calibratedArray)
+        val angles = SkyOrientationMath.enuVectorToAngles(calibratedBackRay)
+        val roll = SkyOrientationMath.computeRollDeg(calibratedArray)
+
         SkyOrientationUiState(
-            azimuthDeg = ((manualAzimuthDeg % 360.0) + 360.0) % 360.0,
-            altitudeDeg = manualAltitudeDeg.coerceIn(-90.0, 90.0),
+            azimuthDeg = angles.azimuthDeg,
+            altitudeDeg = angles.altitudeDeg,
+            rollDeg = roll,
+            rotationMatrixTrueEnu = calibratedArray.toList(),
+            rawBackRayTrueEnu = rawBackRay,
             hasHardwareSensor = hasHardwareSensor,
-            needsCalibration = false,
-            isManualMode = true
-        )
-    } else {
-        SkyOrientationUiState(
-            azimuthDeg = sensorAzimuth,
-            altitudeDeg = sensorAltitude,
-            hasHardwareSensor = true,
-            needsCalibration = needsCalibration,
-            isManualMode = false
+            needsCalibration = if (effectiveManual) false else needsCalibration,
+            isManualMode = effectiveManual
         )
     }
 }
