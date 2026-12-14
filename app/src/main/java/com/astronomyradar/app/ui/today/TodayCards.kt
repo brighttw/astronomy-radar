@@ -210,7 +210,7 @@ fun ApodCard(apod: ApodItem, provenance: SourceProvenance? = null) {
             text = apod.explanation,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (expanded) 30 else 4,
+            maxLines = if (expanded) Int.MAX_VALUE else 4,
             overflow = TextOverflow.Ellipsis
         )
         Row(

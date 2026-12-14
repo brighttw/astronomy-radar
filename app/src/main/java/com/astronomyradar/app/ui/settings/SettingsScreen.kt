@@ -393,7 +393,7 @@ fun SettingsScreen(
                 runCatching {
                     val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
                     "天文雷達 v${pInfo.versionName} (build ${pInfo.longVersionCode})"
-                }.getOrDefault("天文雷達 v2.1.0")
+                }.getOrDefault("天文雷達 v2.2.1")
             }
             Text(
                 text = versionLabel,

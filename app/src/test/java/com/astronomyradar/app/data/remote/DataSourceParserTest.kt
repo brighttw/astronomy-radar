@@ -32,6 +32,68 @@ class DataSourceParserTest {
     }
 
     @Test
+    fun apodDataSource_parsesNckuExplanationSkippingHeaderTagline() = runTest {
+        val baseUrl = "http://sprite.phys.ncku.edu.tw/astrolab/mirrors/apod/"
+        val html = """
+            <!DOCTYPE html>
+            <html lang="zh-Hant">
+            <body>
+            <center>
+            <h1>每日一天文圖 (成大物理分站)</h1>
+            <p><a href="archivepix.html">探索宇宙！</a> 每天一幅不同的影像或照片, 並由專業天文學家簡明的解說，帶你遨遊迷人的宇宙。
+            <p>2026 年 12 月 13 日<br/><a href="image/2612/sample.jpg"><img src="image/2612/sample.jpg"/></a></p></p>
+            </center>
+            <center><b>MAGIC 望遠鏡上空的雙子座流星</b></center>
+            <p>說明： 是什麼衝進了地球的大氣層？去年十二月，來自宇宙各處的伽瑪射線，以及來自太陽系各處的塵埃，紛紛撞入了地球大氣層。</p>
+            <p>Authors &amp; editors: Robert Nemiroff &amp; Jerry Bonnell. NASA Official: Amber Straughn.</p>
+            <p>太空天文實驗室（成功大學物理系） 編輯：陳炳志</p>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val item = ApodDataSource().parseNckuHtml(html, baseUrl)
+        assertEquals("MAGIC 望遠鏡上空的雙子座流星", item.title)
+        assertEquals("2026 年 12 月 13 日", item.date)
+        assertEquals("${baseUrl}image/2612/sample.jpg", item.imageUrl)
+        assertTrue(item.isTraditionalChinese)
+        assertTrue(item.explanation.startsWith("是什麼衝進了地球的大氣層？"))
+        assertFalse(item.explanation.contains("探索宇宙"))
+    }
+
+    @Test
+    fun apodDataSource_parsesNckuBoldHalfWidthExplanationPrefix() = runTest {
+        val baseUrl = "http://sprite.phys.ncku.edu.tw/astrolab/mirrors/apod/"
+        val html = """
+            <html><body>
+            <center><p><a href="archivepix.html">探索宇宙！</a> 每天一幅不同的影像或照片, 並由專業天文學家簡明的解說，帶你遨遊迷人的宇宙。</p>
+            <b>測試星雲</b><img src="image/2612/nebula.jpg"/></center>
+            <p><b>說明:</b> 這是一段使用半形冒號與粗體標籤的每日天文圖解說文字，長度超過三十個字元。</p>
+            </body></html>
+        """.trimIndent()
+
+        val item = ApodDataSource().parseNckuHtml(html, baseUrl)
+        assertEquals("這是一段使用半形冒號與粗體標籤的每日天文圖解說文字，長度超過三十個字元。", item.explanation)
+    }
+
+    @Test
+    fun apodDataSource_fallsBackToLongestChineseParagraphWhenNoLabel() = runTest {
+        val baseUrl = "http://sprite.phys.ncku.edu.tw/astrolab/mirrors/apod/"
+        val html = """
+            <html><body>
+            <center><p><a href="archivepix.html">探索宇宙！</a> 每天一幅不同的影像或照片, 並由專業天文學家簡明的解說，帶你遨遊迷人的宇宙。</p>
+            <b>無標籤圖說測試</b><img src="image/2612/galaxy.jpg"/></center>
+            <p>這段內文沒有加上說明前綴，但它是真正的天文圖解說段落，字數也明顯大於三十個字元，應該被正確選中作為說明內容。</p>
+            <p>Authors &amp; editors: Robert Nemiroff &amp; Jerry Bonnell. NASA Official: Amber Straughn, Specific rights apply.</p>
+            </body></html>
+        """.trimIndent()
+
+        val item = ApodDataSource().parseNckuHtml(html, baseUrl)
+        assertTrue(item.explanation.startsWith("這段內文沒有加上說明前綴"))
+        assertFalse(item.explanation.contains("探索宇宙"))
+        assertFalse(item.explanation.contains("Authors & editors"))
+    }
+
+    @Test
     fun spaceWeatherDataSource_detectsHighAlertAtG3() = runTest {
         val scalesJson = """
             {

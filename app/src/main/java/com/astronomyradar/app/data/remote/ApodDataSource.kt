@@ -46,10 +46,27 @@ class ApodDataSource(
             .map { it.text().trim() }
             .filter { it.length > 30 }
 
-        val explanation = paragraphs.firstOrNull { text ->
-            text.contains("說明") || text.any { it.code in 0x4E00..0x9FFF }
-        }?.removePrefix("說明:")?.removePrefix("說明：")?.trim()
-            ?: paragraphs.maxByOrNull { it.length }
+        val explanationPrefixRegex = Regex("""^(?:說明|Explanation)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
+        val explanationSplitRegex = Regex("""說明\s*[:：]\s*""")
+        val contentParagraphs = paragraphs.filterNot { text ->
+            text.contains("每天一幅不同的影像") ||
+                text.contains("Authors & editors", ignoreCase = true) ||
+                text.contains("太空天文實驗室")
+        }
+
+        val explanation = paragraphs
+            .firstOrNull { explanationPrefixRegex.containsMatchIn(it) }
+            ?.replaceFirst(explanationPrefixRegex, "")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: paragraphs
+                .firstOrNull { it.contains("說明：") || it.contains("說明:") }
+                ?.let { explanationSplitRegex.split(it, limit = 2).getOrNull(1)?.trim() }
+                ?.takeIf { it.isNotBlank() }
+            ?: contentParagraphs
+                .filter { text -> text.any { it.code in 0x4E00..0x9FFF } }
+                .maxByOrNull { it.length }
+            ?: contentParagraphs.maxByOrNull { it.length }
             ?: "請點擊下方連結前往成大物理 APOD 繁體中文鏡像站閱讀完整圖說。"
 
         val dateMatch = Regex("""\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日""").find(doc.text())?.value
