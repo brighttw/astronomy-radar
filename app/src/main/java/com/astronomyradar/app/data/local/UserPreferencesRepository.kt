@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -34,6 +35,8 @@ class UserPreferencesRepository(private val context: Context) {
         val LONGITUDE = doublePreferencesKey("longitude")
         val NOTIFIED_ALERT_IDS = stringSetPreferencesKey("notified_alert_ids")
         val NIGHT_VISION_ENABLED = booleanPreferencesKey("night_vision_enabled")
+        val LAST_UPDATE_CHECK_EPOCH_MILLIS = longPreferencesKey("last_update_check_epoch_millis")
+        val SKIPPED_UPDATE_VERSION_CODE = intPreferencesKey("skipped_update_version_code")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -51,7 +54,9 @@ class UserPreferencesRepository(private val context: Context) {
             latitude = prefs[Keys.LATITUDE] ?: 25.0330,
             longitude = prefs[Keys.LONGITUDE] ?: 121.5654,
             notifiedAlertIds = prefs[Keys.NOTIFIED_ALERT_IDS] ?: emptySet(),
-            nightVisionEnabled = prefs[Keys.NIGHT_VISION_ENABLED] ?: false
+            nightVisionEnabled = prefs[Keys.NIGHT_VISION_ENABLED] ?: false,
+            lastUpdateCheckEpochMillis = prefs[Keys.LAST_UPDATE_CHECK_EPOCH_MILLIS] ?: 0L,
+            skippedUpdateVersionCode = prefs[Keys.SKIPPED_UPDATE_VERSION_CODE] ?: 0
         )
     }
 
@@ -94,6 +99,14 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setNightVisionEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.NIGHT_VISION_ENABLED] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckEpochMillis(epochMillis: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_EPOCH_MILLIS] = epochMillis }
+    }
+
+    suspend fun setSkippedUpdateVersionCode(versionCode: Int) {
+        context.dataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION_CODE] = versionCode }
     }
 
     suspend fun markAlertNotified(alertId: String) {
