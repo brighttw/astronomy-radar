@@ -272,7 +272,9 @@ class MainActivity : ComponentActivity() {
                                 onToggleNightVision = { mainViewModel.toggleNightVision() },
                                 onOpenSettings = { navController.navigate("settings") },
                                 onCalibrateZenith = skyFinderViewModel::calibrateZenith,
+                                onAlignTargetToCenter = skyFinderViewModel::alignTargetToCenter,
                                 onAdjustManualAlignment = skyFinderViewModel::adjustManualAlignment,
+                                onCommitManualAlignment = skyFinderViewModel::commitManualAlignment,
                                 onResetCalibration = skyFinderViewModel::resetCalibration,
                                 onBackdropDimChange = skyFinderViewModel::setArBackdropDimAlpha
                             )

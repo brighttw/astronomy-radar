@@ -169,5 +169,9 @@ data class UserPreferences(
     val notifiedAlertIds: Set<String> = emptySet(),
     val nightVisionEnabled: Boolean = false,
     val lastUpdateCheckEpochMillis: Long = 0L,
-    val skippedUpdateVersionCode: Int = 0
+    val skippedUpdateVersionCode: Int = 0,
+    val finderZenithCorrectionCsv: String = "",
+    val finderAzimuthOffsetDeg: Double = 0.0,
+    val finderAltitudeOffsetDeg: Double = 0.0,
+    val finderArBackdropDimAlpha: Float = 0.22f
 )

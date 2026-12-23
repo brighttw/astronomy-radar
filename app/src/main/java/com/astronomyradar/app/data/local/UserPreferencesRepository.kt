@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -37,6 +38,10 @@ class UserPreferencesRepository(private val context: Context) {
         val NIGHT_VISION_ENABLED = booleanPreferencesKey("night_vision_enabled")
         val LAST_UPDATE_CHECK_EPOCH_MILLIS = longPreferencesKey("last_update_check_epoch_millis")
         val SKIPPED_UPDATE_VERSION_CODE = intPreferencesKey("skipped_update_version_code")
+        val FINDER_ZENITH_CORRECTION_CSV = stringPreferencesKey("finder_zenith_correction_csv")
+        val FINDER_AZIMUTH_OFFSET_DEG = doublePreferencesKey("finder_azimuth_offset_deg")
+        val FINDER_ALTITUDE_OFFSET_DEG = doublePreferencesKey("finder_altitude_offset_deg")
+        val FINDER_AR_BACKDROP_DIM_ALPHA = floatPreferencesKey("finder_ar_backdrop_dim_alpha")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -56,7 +61,11 @@ class UserPreferencesRepository(private val context: Context) {
             notifiedAlertIds = prefs[Keys.NOTIFIED_ALERT_IDS] ?: emptySet(),
             nightVisionEnabled = prefs[Keys.NIGHT_VISION_ENABLED] ?: false,
             lastUpdateCheckEpochMillis = prefs[Keys.LAST_UPDATE_CHECK_EPOCH_MILLIS] ?: 0L,
-            skippedUpdateVersionCode = prefs[Keys.SKIPPED_UPDATE_VERSION_CODE] ?: 0
+            skippedUpdateVersionCode = prefs[Keys.SKIPPED_UPDATE_VERSION_CODE] ?: 0,
+            finderZenithCorrectionCsv = prefs[Keys.FINDER_ZENITH_CORRECTION_CSV] ?: "",
+            finderAzimuthOffsetDeg = prefs[Keys.FINDER_AZIMUTH_OFFSET_DEG] ?: 0.0,
+            finderAltitudeOffsetDeg = prefs[Keys.FINDER_ALTITUDE_OFFSET_DEG] ?: 0.0,
+            finderArBackdropDimAlpha = prefs[Keys.FINDER_AR_BACKDROP_DIM_ALPHA] ?: 0.22f
         )
     }
 
@@ -107,6 +116,30 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSkippedUpdateVersionCode(versionCode: Int) {
         context.dataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION_CODE] = versionCode }
+    }
+
+    suspend fun saveFinderCalibration(
+        zenithCorrectionCsv: String,
+        azimuthOffsetDeg: Double,
+        altitudeOffsetDeg: Double
+    ) {
+        context.dataStore.edit {
+            it[Keys.FINDER_ZENITH_CORRECTION_CSV] = zenithCorrectionCsv
+            it[Keys.FINDER_AZIMUTH_OFFSET_DEG] = azimuthOffsetDeg
+            it[Keys.FINDER_ALTITUDE_OFFSET_DEG] = altitudeOffsetDeg
+        }
+    }
+
+    suspend fun clearFinderCalibration() {
+        context.dataStore.edit {
+            it[Keys.FINDER_ZENITH_CORRECTION_CSV] = ""
+            it[Keys.FINDER_AZIMUTH_OFFSET_DEG] = 0.0
+            it[Keys.FINDER_ALTITUDE_OFFSET_DEG] = 0.0
+        }
+    }
+
+    suspend fun setFinderArBackdropDimAlpha(alpha: Float) {
+        context.dataStore.edit { it[Keys.FINDER_AR_BACKDROP_DIM_ALPHA] = alpha.coerceIn(0f, 0.75f) }
     }
 
     suspend fun markAlertNotified(alertId: String) {

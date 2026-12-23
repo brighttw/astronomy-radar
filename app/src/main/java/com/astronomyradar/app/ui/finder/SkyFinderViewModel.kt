@@ -12,6 +12,7 @@ import com.astronomyradar.app.data.model.UserPreferences
 import com.astronomyradar.app.data.remote.CelestialCatalog
 import com.astronomyradar.app.data.remote.IssPassCalculator
 import com.astronomyradar.app.data.remote.PlanetVisibilityCalculator
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.shredzone.commons.suncalc.MoonIllumination
 import org.shredzone.commons.suncalc.MoonPosition
 import java.time.Instant
@@ -43,8 +45,10 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
     private val dao = RadarDatabase.getInstance(application).radarDao()
 
     private val selectedTargetIdFlow = MutableStateFlow("planet_木星")
-    private val calibrationFlow = MutableStateFlow(SkyOrientationMath.ArCalibrationState())
-    private val backdropDimFlow = MutableStateFlow(0.22f)
+    private val pendingCalibrationFlow = MutableStateFlow<SkyOrientationMath.ArCalibrationState?>(null)
+    private val pendingBackdropDimFlow = MutableStateFlow<Float?>(null)
+    private var calibrationPersistJob: Job? = null
+    private var dimPersistJob: Job? = null
 
     private val tickerFlow: Flow<Instant> = flow {
         while (currentCoroutineContext().isActive) {
@@ -57,9 +61,9 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
         prefsRepo.preferencesFlow,
         selectedTargetIdFlow,
         tickerFlow,
-        calibrationFlow,
-        backdropDimFlow
-    ) { prefs, selectedId, now, calibration, dimAlpha ->
+        pendingCalibrationFlow,
+        pendingBackdropDimFlow
+    ) { prefs, selectedId, now, pendingCalibration, pendingDim ->
         val tle = dao.getTle(25544)
         val targets = computeAllLiveTargets(
             now = now,
@@ -70,6 +74,13 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
         val selected = targets.firstOrNull { it.targetId == selectedId }
             ?: targets.firstOrNull { it.isAboveHorizon }
             ?: targets.firstOrNull()
+        val persistedCalibration = SkyOrientationMath.ArCalibrationState(
+            zenithCorrection = SkyOrientationMath.deserializeZenithMatrix(prefs.finderZenithCorrectionCsv),
+            azimuthOffsetDeg = prefs.finderAzimuthOffsetDeg,
+            altitudeOffsetDeg = prefs.finderAltitudeOffsetDeg
+        )
+        val calibration = pendingCalibration ?: persistedCalibration
+        val dimAlpha = (pendingDim ?: prefs.finderArBackdropDimAlpha).coerceIn(0f, 0.75f)
         SkyFinderUiState(
             prefs = prefs,
             selectedTarget = selected,
@@ -89,28 +100,92 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
         selectedTargetIdFlow.value = targetId
     }
 
-    fun calibrateZenith(rawBackRayTrueEnu: SkyOrientationMath.Vec3): Boolean {
-        val correction = SkyOrientationMath.computeZenithCorrectionMatrix(rawBackRayTrueEnu) ?: return false
-        calibrationFlow.value = calibrationFlow.value.copy(zenithCorrection = correction)
+    private fun persistCalibrationImmediate(state: SkyOrientationMath.ArCalibrationState) {
+        calibrationPersistJob?.cancel()
+        calibrationPersistJob = viewModelScope.launch {
+            prefsRepo.saveFinderCalibration(
+                zenithCorrectionCsv = SkyOrientationMath.serializeZenithMatrix(state.zenithCorrection),
+                azimuthOffsetDeg = state.azimuthOffsetDeg,
+                altitudeOffsetDeg = state.altitudeOffsetDeg
+            )
+        }
+    }
+
+    fun calibrateZenith(rawDeviceGravityUp: SkyOrientationMath.Vec3): Boolean {
+        val correction = SkyOrientationMath.computeDeviceLevelCorrectionMatrix(rawDeviceGravityUp) ?: return false
+        val cur = pendingCalibrationFlow.value ?: uiState.value.calibration
+        // Clear stale manual pitch offset so zenith immediately zeroes, while keeping horizontal azimuth alignment.
+        val next = cur.copy(
+            zenithCorrection = correction,
+            altitudeOffsetDeg = 0.0
+        )
+        pendingCalibrationFlow.value = next
+        persistCalibrationImmediate(next)
+        return true
+    }
+
+    fun alignTargetToCenter(
+        leveledScreenMatrix: FloatArray,
+        targetAzDeg: Double,
+        targetAltDeg: Double
+    ): Boolean {
+        if (leveledScreenMatrix.size < 9) return false
+        val (azOffset, altOffset) = SkyOrientationMath.computeAlignmentOffsetsForTarget(
+            rScreenLeveled = leveledScreenMatrix,
+            targetAzDeg = targetAzDeg,
+            targetAltDeg = targetAltDeg
+        )
+        val cur = pendingCalibrationFlow.value ?: uiState.value.calibration
+        val next = cur.copy(
+            azimuthOffsetDeg = azOffset,
+            altitudeOffsetDeg = altOffset
+        )
+        pendingCalibrationFlow.value = next
+        persistCalibrationImmediate(next)
         return true
     }
 
     fun adjustManualAlignment(deltaAzDeg: Double, deltaAltDeg: Double) {
-        val cur = calibrationFlow.value
-        val nextAz = ((cur.azimuthOffsetDeg + deltaAzDeg + 540.0) % 360.0) - 180.0
-        val nextAlt = (cur.altitudeOffsetDeg + deltaAltDeg).coerceIn(-30.0, 30.0)
-        calibrationFlow.value = cur.copy(
+        val cur = pendingCalibrationFlow.value ?: uiState.value.calibration
+        val nextAz = SkyOrientationMath.normalizeSignedDeg(cur.azimuthOffsetDeg + deltaAzDeg)
+        val nextAlt = (cur.altitudeOffsetDeg + deltaAltDeg).coerceIn(-45.0, 45.0)
+        val next = cur.copy(
             azimuthOffsetDeg = nextAz,
             altitudeOffsetDeg = nextAlt
         )
+        pendingCalibrationFlow.value = next
+        calibrationPersistJob?.cancel()
+        calibrationPersistJob = viewModelScope.launch {
+            delay(250L)
+            prefsRepo.saveFinderCalibration(
+                zenithCorrectionCsv = SkyOrientationMath.serializeZenithMatrix(next.zenithCorrection),
+                azimuthOffsetDeg = next.azimuthOffsetDeg,
+                altitudeOffsetDeg = next.altitudeOffsetDeg
+            )
+        }
+    }
+
+    fun commitManualAlignment() {
+        val latest = pendingCalibrationFlow.value ?: return
+        persistCalibrationImmediate(latest)
     }
 
     fun resetCalibration() {
-        calibrationFlow.value = SkyOrientationMath.ArCalibrationState()
+        calibrationPersistJob?.cancel()
+        pendingCalibrationFlow.value = SkyOrientationMath.ArCalibrationState()
+        calibrationPersistJob = viewModelScope.launch {
+            prefsRepo.clearFinderCalibration()
+        }
     }
 
     fun setArBackdropDimAlpha(alpha: Float) {
-        backdropDimFlow.value = alpha.coerceIn(0f, 0.75f)
+        val clamped = alpha.coerceIn(0f, 0.75f)
+        pendingBackdropDimFlow.value = clamped
+        dimPersistJob?.cancel()
+        dimPersistJob = viewModelScope.launch {
+            delay(250L)
+            prefsRepo.setFinderArBackdropDimAlpha(clamped)
+        }
     }
 
     private fun computeAllLiveTargets(
@@ -121,9 +196,9 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
     ): List<LiveSkyTargetPosition> {
         val list = mutableListOf<LiveSkyTargetPosition>()
 
-        // 1. Moon (commons-suncalc azimuth is 0°=South; convert to compass 0°=North)
+        // 1. Moon (commons-suncalc 3.x MoonPosition.azimuth is already north-based [0°=N, 90°=E, 180°=S, 270°=W])
         val moonPos = MoonPosition.compute().on(now).at(latitude, longitude).execute()
-        val moonCompassAz = ((moonPos.azimuth + 180.0) % 360.0 + 360.0) % 360.0
+        val moonCompassAz = computeMoonCompassAzimuth(moonPos.azimuth)
         val moonIllum = (MoonIllumination.compute().on(now).execute().fraction * 100.0).roundToInt()
         list.add(
             LiveSkyTargetPosition(
@@ -222,5 +297,10 @@ class SkyFinderViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         return list
+    }
+
+    companion object {
+        internal fun computeMoonCompassAzimuth(suncalcAzimuthDeg: Double): Double =
+            SkyOrientationMath.normalizeCompassAzimuthDeg(suncalcAzimuthDeg)
     }
 }

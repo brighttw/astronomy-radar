@@ -13,10 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import kotlin.math.PI
+import kotlin.math.sqrt
 
 @Immutable
 data class SkyOrientationUiState(
@@ -24,7 +28,14 @@ data class SkyOrientationUiState(
     val altitudeDeg: Double,
     val rollDeg: Double,
     val rotationMatrixTrueEnu: List<Float>,
-    val rawBackRayTrueEnu: SkyOrientationMath.Vec3,
+    val leveledScreenMatrixTrueEnu: List<Float>,
+    val rawDeviceGravityUp: SkyOrientationMath.Vec3,
+    val calibratedScreenUp: SkyOrientationMath.Vec3,
+    val angularSpeedDegPerSec: Double,
+    val magneticFieldUt: Float?,
+    val estimatedHeadingErrorDeg: Double?,
+    val magneticDeclinationDeg: Double,
+    val hasMagneticInterference: Boolean,
     val hasHardwareSensor: Boolean,
     val needsCalibration: Boolean,
     val isManualMode: Boolean
@@ -58,20 +69,36 @@ fun rememberSkyOrientationState(
     val rotationSensor = remember(sensorManager) {
         sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     }
+    val geoRotationSensor = remember(sensorManager) {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+    }
+    val gravitySensor = remember(sensorManager) {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+    }
     val accelSensor = remember(sensorManager) {
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     }
     val magSensor = remember(sensorManager) {
         sensorManager?.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
     }
+    val gyroSensor = remember(sensorManager) {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    }
 
-    val hasHardwareSensor = rotationSensor != null || (accelSensor != null && magSensor != null)
+    val activeRotationSensor = rotationSensor ?: geoRotationSensor
+    val hasFallbackPair = (gravitySensor != null || accelSensor != null) && magSensor != null
+    val hasHardwareSensor = activeRotationSensor != null || hasFallbackPair
     val effectiveManual = manualModeRequested || !hasHardwareSensor
 
-    var rawSensorMatrixTrue by remember {
+    var rawDeviceMatrixTrue by remember {
         mutableStateOf(SkyOrientationMath.buildManualRotationMatrix(180.0, 40.0).toList())
     }
+    var displayRotation by remember { mutableIntStateOf(currentDisplayRotation(context)) }
     var needsCalibration by remember { mutableStateOf(false) }
+    var angularSpeedDegPerSec by remember { mutableDoubleStateOf(0.0) }
+    var magneticFieldUt by remember { mutableStateOf<Float?>(null) }
+    var estimatedHeadingErrorDeg by remember { mutableStateOf<Double?>(null) }
+    var hasMagneticInterference by remember { mutableStateOf(false) }
 
     val declinationDeg = remember(latitude, longitude) {
         runCatching {
@@ -86,66 +113,184 @@ fun rememberSkyOrientationState(
 
     DisposableEffect(sensorManager, hasHardwareSensor, effectiveManual, declinationDeg) {
         if (sensorManager == null || !hasHardwareSensor || effectiveManual) {
+            angularSpeedDegPerSec = 0.0
             onDispose { }
         } else {
+            val usingRotationVector = activeRotationSensor != null
+            val hasMagSensor = magSensor != null
+            val hasGyroSensor = gyroSensor != null
             var smoothedQuat: SkyOrientationMath.Quaternion? = null
+            var prevSpeedQuat: SkyOrientationMath.Quaternion? = null
+            var prevSpeedTimestampNs: Long = 0L
+            var smoothedSpeed = 0.0
+            var hasGyroSample = false
+            var magAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
+            var rotAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
+            var curHeadingErrDeg: Double? = null
+            var curInterference = false
+
             val rotationMatrix = FloatArray(9)
-            val accelReading = FloatArray(3)
+            val truncatedVector = FloatArray(4)
+            val gravOrAccelReading = FloatArray(3)
             val magReading = FloatArray(3)
-            var hasAccel = false
-            var hasMag = false
+            var hasGravOrAccel = false
+            var hasMagForMatrix = false
+
+            fun refreshCalibrationFlag() {
+                val lowAccuracy = (hasMagSensor && magAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) ||
+                    (usingRotationVector && rotAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW)
+                val highHeadingError = (curHeadingErrDeg ?: 0.0) > 20.0
+                needsCalibration = lowAccuracy || highHeadingError || curInterference
+            }
 
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
-                    val hasMatrix = when (event.sensor.type) {
-                        Sensor.TYPE_ROTATION_VECTOR -> {
-                            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                            true
-                        }
-                        Sensor.TYPE_ACCELEROMETER -> {
-                            System.arraycopy(event.values, 0, accelReading, 0, 3)
-                            hasAccel = true
-                            hasMag && SensorManager.getRotationMatrix(rotationMatrix, null, accelReading, magReading)
+                    when (event.sensor.type) {
+                        Sensor.TYPE_GYROSCOPE -> {
+                            val gx = event.values[0].toDouble()
+                            val gy = event.values[1].toDouble()
+                            val gz = event.values[2].toDouble()
+                            val rawDegPerSec = sqrt(gx * gx + gy * gy + gz * gz) * (180.0 / PI)
+                            smoothedSpeed = if (hasGyroSample) {
+                                smoothedSpeed + 0.25 * (rawDegPerSec - smoothedSpeed)
+                            } else {
+                                hasGyroSample = true
+                                rawDegPerSec
+                            }
+                            angularSpeedDegPerSec = smoothedSpeed
+                            return
                         }
                         Sensor.TYPE_MAGNETIC_FIELD -> {
-                            System.arraycopy(event.values, 0, magReading, 0, 3)
-                            hasMag = true
-                            hasAccel && SensorManager.getRotationMatrix(rotationMatrix, null, accelReading, magReading)
-                        }
-                        else -> false
-                    }
-                    if (!hasMatrix) return
+                            val bx = event.values[0]
+                            val by = event.values[1]
+                            val bz = event.values[2]
+                            val fieldUt = sqrt(bx * bx + by * by + bz * bz)
+                            magneticFieldUt = fieldUt
+                            curInterference = fieldUt !in 20f..75f
+                            hasMagneticInterference = curInterference
+                            magAccuracy = event.accuracy
+                            refreshCalibrationFlag()
 
-                    val remapped = SkyOrientationMath.remapRotationMatrixForDisplay(
-                        rotationMatrix,
-                        currentDisplayRotation(context)
-                    )
-                    val rTrueRaw = SkyOrientationMath.rotationMatrixMagToTrueEnu(remapped, declinationDeg)
-                    val qNext = SkyOrientationMath.slerpQuaternion(
+                            if (usingRotationVector) return
+                            if (!hasMagForMatrix) {
+                                System.arraycopy(event.values, 0, magReading, 0, 3)
+                                hasMagForMatrix = true
+                            } else {
+                                for (i in 0..2) {
+                                    magReading[i] += 0.2f * (event.values[i] - magReading[i])
+                                }
+                            }
+                            if (!hasGravOrAccel || !SensorManager.getRotationMatrix(rotationMatrix, null, gravOrAccelReading, magReading)) {
+                                return
+                            }
+                        }
+                        Sensor.TYPE_ROTATION_VECTOR,
+                        Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> {
+                            val vec = if (event.values.size > 4) {
+                                System.arraycopy(event.values, 0, truncatedVector, 0, 4)
+                                truncatedVector
+                            } else {
+                                event.values
+                            }
+                            SensorManager.getRotationMatrixFromVector(rotationMatrix, vec)
+                            rotAccuracy = event.accuracy
+                            if (event.values.size >= 5) {
+                                val errRad = event.values[4]
+                                if (errRad >= 0f && errRad.isFinite()) {
+                                    val errDeg = errRad.toDouble() * (180.0 / PI)
+                                    curHeadingErrDeg = errDeg
+                                    estimatedHeadingErrorDeg = errDeg
+                                }
+                            }
+                            refreshCalibrationFlag()
+                        }
+                        Sensor.TYPE_GRAVITY -> {
+                            if (usingRotationVector) return
+                            System.arraycopy(event.values, 0, gravOrAccelReading, 0, 3)
+                            hasGravOrAccel = true
+                            if (!hasMagForMatrix || !SensorManager.getRotationMatrix(rotationMatrix, null, gravOrAccelReading, magReading)) {
+                                return
+                            }
+                        }
+                        Sensor.TYPE_ACCELEROMETER -> {
+                            if (usingRotationVector || gravitySensor != null) return
+                            if (!hasGravOrAccel) {
+                                System.arraycopy(event.values, 0, gravOrAccelReading, 0, 3)
+                                hasGravOrAccel = true
+                            } else {
+                                for (i in 0..2) {
+                                    gravOrAccelReading[i] += 0.2f * (event.values[i] - gravOrAccelReading[i])
+                                }
+                            }
+                            if (!hasMagForMatrix || !SensorManager.getRotationMatrix(rotationMatrix, null, gravOrAccelReading, magReading)) {
+                                return
+                            }
+                        }
+                        else -> return
+                    }
+
+                    // Smooth in device frame BEFORE display remapping to prevent rotation-change spins.
+                    val rDevToTrue = SkyOrientationMath.rotationMatrixMagToTrueEnu(rotationMatrix, declinationDeg)
+                    val qCur = SkyOrientationMath.rotationMatrixToQuaternion(rDevToTrue)
+                    val qNext = SkyOrientationMath.adaptiveSlerpQuaternion(
                         previous = smoothedQuat,
-                        current = SkyOrientationMath.rotationMatrixToQuaternion(rTrueRaw)
+                        current = qCur
                     )
                     smoothedQuat = qNext
-                    rawSensorMatrixTrue = SkyOrientationMath.quaternionToRotationMatrix(qNext).toList()
+                    rawDeviceMatrixTrue = SkyOrientationMath.quaternionToRotationMatrix(qNext).toList()
+
+                    val curRot = currentDisplayRotation(context)
+                    if (curRot != displayRotation) {
+                        displayRotation = curRot
+                    }
+
+                    if (!hasGyroSensor) {
+                        val prevQ = prevSpeedQuat
+                        val prevTs = prevSpeedTimestampNs
+                        if (prevQ != null && prevTs > 0L) {
+                            val dtSec = (event.timestamp - prevTs) / 1e9
+                            if (dtSec in 0.001..1.0) {
+                                val rawDegPerSec = SkyOrientationMath.quaternionAngleDeg(prevQ, qCur) / dtSec
+                                smoothedSpeed = smoothedSpeed + 0.25 * (rawDegPerSec - smoothedSpeed)
+                                angularSpeedDegPerSec = smoothedSpeed
+                            }
+                        }
+                        prevSpeedQuat = qCur
+                        prevSpeedTimestampNs = event.timestamp
+                    }
                 }
 
                 override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
-                    if (sensor.type == Sensor.TYPE_MAGNETIC_FIELD || sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
-                        needsCalibration = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
-                            accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+                    when (sensor.type) {
+                        Sensor.TYPE_MAGNETIC_FIELD -> {
+                            magAccuracy = accuracy
+                            refreshCalibrationFlag()
+                        }
+                        Sensor.TYPE_ROTATION_VECTOR,
+                        Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> {
+                            rotAccuracy = accuracy
+                            refreshCalibrationFlag()
+                        }
                     }
                 }
             }
 
-            if (rotationSensor != null) {
-                sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
-            } else {
-                if (accelSensor != null) {
-                    sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_UI)
-                }
+            if (activeRotationSensor != null) {
+                sensorManager.registerListener(listener, activeRotationSensor, SensorManager.SENSOR_DELAY_GAME)
                 if (magSensor != null) {
                     sensorManager.registerListener(listener, magSensor, SensorManager.SENSOR_DELAY_UI)
                 }
+            } else {
+                val upSensor = gravitySensor ?: accelSensor
+                if (upSensor != null) {
+                    sensorManager.registerListener(listener, upSensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+                if (magSensor != null) {
+                    sensorManager.registerListener(listener, magSensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+            }
+            if (gyroSensor != null) {
+                sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_UI)
             }
 
             onDispose {
@@ -159,33 +304,70 @@ fun rememberSkyOrientationState(
         hasHardwareSensor,
         manualAzimuthDeg,
         manualAltitudeDeg,
-        rawSensorMatrixTrue,
+        rawDeviceMatrixTrue,
+        displayRotation,
+        angularSpeedDegPerSec,
+        magneticFieldUt,
+        estimatedHeadingErrorDeg,
+        declinationDeg,
+        hasMagneticInterference,
         needsCalibration,
         calibration
     ) {
-        val baseArray = if (effectiveManual) {
-            SkyOrientationMath.buildManualRotationMatrix(
-                azimuthDeg = ((manualAzimuthDeg % 360.0) + 360.0) % 360.0,
+        if (effectiveManual) {
+            val manualMat = SkyOrientationMath.buildManualRotationMatrix(
+                azimuthDeg = SkyOrientationMath.normalizeCompassAzimuthDeg(manualAzimuthDeg),
                 altitudeDeg = manualAltitudeDeg.coerceIn(-90.0, 90.0)
             )
+            val upVec = SkyOrientationMath.extractGravityUpFromMatrix(manualMat)
+            val angles = SkyOrientationMath.enuVectorToAngles(SkyOrientationMath.rotationMatrixToBackRayEnu(manualMat))
+            val roll = SkyOrientationMath.computeRollDeg(manualMat)
+            val matList = manualMat.toList()
+            SkyOrientationUiState(
+                azimuthDeg = angles.azimuthDeg,
+                altitudeDeg = angles.altitudeDeg,
+                rollDeg = roll,
+                rotationMatrixTrueEnu = matList,
+                leveledScreenMatrixTrueEnu = matList,
+                rawDeviceGravityUp = upVec,
+                calibratedScreenUp = upVec,
+                angularSpeedDegPerSec = 0.0,
+                magneticFieldUt = magneticFieldUt,
+                estimatedHeadingErrorDeg = null,
+                magneticDeclinationDeg = declinationDeg,
+                hasMagneticInterference = false,
+                hasHardwareSensor = hasHardwareSensor,
+                needsCalibration = false,
+                isManualMode = true
+            )
         } else {
-            rawSensorMatrixTrue.toFloatArray()
-        }
-        val rawBackRay = SkyOrientationMath.rotationMatrixToBackRayEnu(baseArray)
-        val calibratedArray = SkyOrientationMath.applyCalibration(baseArray, calibration)
-        val calibratedBackRay = SkyOrientationMath.rotationMatrixToBackRayEnu(calibratedArray)
-        val angles = SkyOrientationMath.enuVectorToAngles(calibratedBackRay)
-        val roll = SkyOrientationMath.computeRollDeg(calibratedArray)
+            val rawDevArr = rawDeviceMatrixTrue.toFloatArray()
+            val rawDeviceGravityUp = SkyOrientationMath.extractGravityUpFromMatrix(rawDevArr)
+            val leveledDevArr = SkyOrientationMath.applyDeviceZenithCalibration(rawDevArr, calibration)
+            val leveledScreenArr = SkyOrientationMath.remapRotationMatrixForDisplay(leveledDevArr, displayRotation)
+            val calibratedScreenUp = SkyOrientationMath.extractGravityUpFromMatrix(leveledScreenArr)
+            val calibratedArr = SkyOrientationMath.applyUserOffsets(leveledScreenArr, calibration)
+            val calibratedBackRay = SkyOrientationMath.rotationMatrixToBackRayEnu(calibratedArr)
+            val angles = SkyOrientationMath.enuVectorToAngles(calibratedBackRay)
+            val roll = SkyOrientationMath.computeRollDeg(calibratedArr)
 
-        SkyOrientationUiState(
-            azimuthDeg = angles.azimuthDeg,
-            altitudeDeg = angles.altitudeDeg,
-            rollDeg = roll,
-            rotationMatrixTrueEnu = calibratedArray.toList(),
-            rawBackRayTrueEnu = rawBackRay,
-            hasHardwareSensor = hasHardwareSensor,
-            needsCalibration = if (effectiveManual) false else needsCalibration,
-            isManualMode = effectiveManual
-        )
+            SkyOrientationUiState(
+                azimuthDeg = angles.azimuthDeg,
+                altitudeDeg = angles.altitudeDeg,
+                rollDeg = roll,
+                rotationMatrixTrueEnu = calibratedArr.toList(),
+                leveledScreenMatrixTrueEnu = leveledScreenArr.toList(),
+                rawDeviceGravityUp = rawDeviceGravityUp,
+                calibratedScreenUp = calibratedScreenUp,
+                angularSpeedDegPerSec = angularSpeedDegPerSec,
+                magneticFieldUt = magneticFieldUt,
+                estimatedHeadingErrorDeg = estimatedHeadingErrorDeg,
+                magneticDeclinationDeg = declinationDeg,
+                hasMagneticInterference = hasMagneticInterference,
+                hasHardwareSensor = hasHardwareSensor,
+                needsCalibration = needsCalibration,
+                isManualMode = false
+            )
+        }
     }
 }

@@ -40,8 +40,12 @@ object SkyOrientationMath {
         val azimuthOffsetDeg: Double = 0.0,
         val altitudeOffsetDeg: Double = 0.0
     ) {
+        val hasZenithCorrection: Boolean
+            get() = zenithCorrection.size >= 9 &&
+                (0..8).any { abs(zenithCorrection[it] - IDENTITY_3X3_LIST[it]) > 1e-3f }
+
         val isDefault: Boolean
-            get() = zenithCorrection == IDENTITY_3X3_LIST &&
+            get() = !hasZenithCorrection &&
                 abs(azimuthOffsetDeg) < 0.05 &&
                 abs(altitudeOffsetDeg) < 0.05
 
@@ -356,6 +360,49 @@ object SkyOrientationMath {
         )
     }
 
+    fun normalizeCompassAzimuthDeg(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
+
+    fun normalizeSignedDeg(deg: Double): Double = ((deg + 540.0) % 360.0) - 180.0
+
+    fun quaternionAngleDeg(aIn: Quaternion, bIn: Quaternion): Double {
+        val a = normalizeQuaternion(aIn)
+        val b = normalizeQuaternion(bIn)
+        val dot = abs(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z).toDouble().coerceIn(0.0, 1.0)
+        return 2.0 * acos(dot) * RAD2DEG
+    }
+
+    /**
+     * Adaptive SLERP that stays steady at small jitter angles and reacts faster during quick pans.
+     */
+    fun adaptiveSlerpQuaternion(
+        previous: Quaternion?,
+        current: Quaternion,
+        minAlpha: Float = 0.16f,
+        maxAlpha: Float = 0.55f
+    ): Quaternion {
+        val cur = normalizeQuaternion(current)
+        if (previous == null) return cur
+        val angleDeg = quaternionAngleDeg(previous, cur)
+        val t = ((angleDeg - 1.0) / 9.0).coerceIn(0.0, 1.0).toFloat()
+        val alpha = minAlpha + t * (maxAlpha - minAlpha)
+        return slerpQuaternion(previous, cur, alpha)
+    }
+
+    /**
+     * Extracts World Up (0, 0, +1) expressed in the matrix's input frame (row 2 of R).
+     */
+    fun extractGravityUpFromMatrix(r: FloatArray): Vec3 {
+        require(r.size >= 9) { "Rotation matrix must have at least 9 elements" }
+        return normalize(Vec3(x = r[6], y = r[7], z = r[8]))
+    }
+
+    fun isFaceUpPosture(gravityUp: Vec3): Boolean = gravityUp.z >= 0f
+
+    fun computeLevelTiltDeg(gravityUp: Vec3): Double {
+        val g = normalize(gravityUp)
+        return acos(abs(g.z.toDouble()).coerceIn(0.0, 1.0)) * RAD2DEG
+    }
+
     private fun rotZClockwise(deg: Double): FloatArray {
         val rad = deg * DEG2RAD
         val c = cos(rad).toFloat()
@@ -386,28 +433,33 @@ object SkyOrientationMath {
     }
 
     /**
-     * Computes a 3x3 correction matrix mapping rawBackRayTrueEnu to zenith (0, 0, +1)
-     * using Rodrigues' rotation formula. Returns null if tilt exceeds maxTiltFromZenithDeg.
+     * Computes a device-frame 3x3 correction matrix C such that R_raw * C aligns the captured
+     * posture with true level:
+     * - Face-up (g.z >= 0): C * (0, 0, +1) = g
+     * - Back-up zenith (g.z < 0): C * (0, 0, -1) = g
+     * Returns null if tilt exceeds maxTiltDeg from either horizontal reference posture.
      */
-    fun computeZenithCorrectionMatrix(
-        rawBackRayTrueEnu: Vec3,
-        maxTiltFromZenithDeg: Double = 25.0
+    fun computeDeviceLevelCorrectionMatrix(
+        rawDeviceGravityUp: Vec3,
+        maxTiltDeg: Double = 25.0
     ): List<Float>? {
-        val u = normalize(rawBackRayTrueEnu)
-        val cosTheta = u.z.toDouble().coerceIn(-1.0, 1.0)
+        val g = normalize(rawDeviceGravityUp)
+        val (cosTheta, rawKx, rawKy) = if (g.z >= 0f) {
+            Triple(g.z.toDouble().coerceIn(-1.0, 1.0), -g.y, g.x)
+        } else {
+            Triple((-g.z).toDouble().coerceIn(-1.0, 1.0), g.y, -g.x)
+        }
         val angleDeg = acos(cosTheta) * RAD2DEG
-        if (angleDeg > maxTiltFromZenithDeg) return null
+        if (angleDeg > maxTiltDeg) return null
         if (angleDeg < 0.05) return IDENTITY_3X3_LIST
 
-        // k = u x (0, 0, 1) = (u.y, -u.x, 0)
-        val axisLen = hypot(u.x.toDouble(), u.y.toDouble())
+        val axisLen = hypot(rawKx.toDouble(), rawKy.toDouble())
         if (axisLen < 1e-6) return IDENTITY_3X3_LIST
-        val kx = (u.y / axisLen).toFloat()
-        val ky = (-u.x / axisLen).toFloat()
+        val kx = (rawKx / axisLen).toFloat()
+        val ky = (rawKy / axisLen).toFloat()
         val sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta)).toFloat()
         val oneMinusCos = (1.0 - cosTheta).toFloat()
 
-        // C = I + sin(theta)*K + (1 - cos(theta))*K^2 for kz = 0
         val c00 = 1f - oneMinusCos * ky * ky
         val c01 = oneMinusCos * kx * ky
         val c02 = sinTheta * ky
@@ -423,21 +475,168 @@ object SkyOrientationMath {
         return listOf(c00, c01, c02, c10, c11, c12, c20, c21, c22)
     }
 
-    fun applyCalibration(
-        rScreenToTrueRaw: FloatArray,
+    /**
+     * Right-multiplies the device-frame zenith/level correction onto R_dev_to_true before display remapping.
+     */
+    fun applyDeviceZenithCalibration(
+        rDeviceToTrueRaw: FloatArray,
         calibration: ArCalibrationState
     ): FloatArray {
-        val r1 = multiply3x3(calibration.zenithMatrixArray(), rScreenToTrueRaw)
-        val r2 = if (abs(calibration.azimuthOffsetDeg) > 1e-4) {
-            multiply3x3(rotZClockwise(calibration.azimuthOffsetDeg), r1)
+        return if (calibration.hasZenithCorrection) {
+            multiply3x3(rDeviceToTrueRaw, calibration.zenithMatrixArray())
         } else {
-            r1
+            rDeviceToTrueRaw.copyOf(9)
+        }
+    }
+
+    /**
+     * Applies user world-Z azimuth offset (left) and screen-X pitch offset (right) after display remapping.
+     */
+    fun applyUserOffsets(
+        rScreenLeveled: FloatArray,
+        calibration: ArCalibrationState
+    ): FloatArray {
+        val rAz = if (abs(calibration.azimuthOffsetDeg) > 1e-4) {
+            multiply3x3(rotZClockwise(calibration.azimuthOffsetDeg), rScreenLeveled)
+        } else {
+            rScreenLeveled.copyOf(9)
         }
         return if (abs(calibration.altitudeOffsetDeg) > 1e-4) {
-            multiply3x3(r2, rotXCameraPitch(calibration.altitudeOffsetDeg))
+            multiply3x3(rAz, rotXCameraPitch(calibration.altitudeOffsetDeg))
         } else {
-            r2
+            rAz
         }
+    }
+
+    fun applyCalibration(
+        rDeviceToTrueRaw: FloatArray,
+        calibration: ArCalibrationState,
+        displayRotation: Int = 0
+    ): FloatArray {
+        val leveledDevice = applyDeviceZenithCalibration(rDeviceToTrueRaw, calibration)
+        val leveledScreen = remapRotationMatrixForDisplay(leveledDevice, displayRotation)
+        return applyUserOffsets(leveledScreen, calibration)
+    }
+
+    fun serializeZenithMatrix(matrix: List<Float>): String {
+        if (matrix.size < 9) return ""
+        val isIdentity = (0..8).all { abs(matrix[it] - IDENTITY_3X3_LIST[it]) < 1e-4f }
+        if (isIdentity) return ""
+        return "v2:" + matrix.take(9).joinToString(",")
+    }
+
+    fun deserializeZenithMatrix(raw: String): List<Float> {
+        if (!raw.startsWith("v2:")) return IDENTITY_3X3_LIST
+        val parts = raw.removePrefix("v2:").split(",")
+        if (parts.size != 9) return IDENTITY_3X3_LIST
+        val m = parts.mapNotNull { it.trim().toFloatOrNull() }
+        if (m.size != 9 || m.any { !it.isFinite() }) return IDENTITY_3X3_LIST
+
+        val c0x = m[0].toDouble(); val c0y = m[3].toDouble(); val c0z = m[6].toDouble()
+        val c1x = m[1].toDouble(); val c1y = m[4].toDouble(); val c1z = m[7].toDouble()
+        val c2x = m[2].toDouble(); val c2y = m[5].toDouble(); val c2z = m[8].toDouble()
+
+        val norm0 = sqrt(c0x * c0x + c0y * c0y + c0z * c0z)
+        val norm1 = sqrt(c1x * c1x + c1y * c1y + c1z * c1z)
+        val norm2 = sqrt(c2x * c2x + c2y * c2y + c2z * c2z)
+        if (norm0 !in 0.95..1.05 || norm1 !in 0.95..1.05 || norm2 !in 0.95..1.05) {
+            return IDENTITY_3X3_LIST
+        }
+
+        val dot01 = abs(c0x * c1x + c0y * c1y + c0z * c1z)
+        val dot02 = abs(c0x * c2x + c0y * c2y + c0z * c2z)
+        val dot12 = abs(c1x * c2x + c1y * c2y + c1z * c2z)
+        if (dot01 >= 0.05 || dot02 >= 0.05 || dot12 >= 0.05) {
+            return IDENTITY_3X3_LIST
+        }
+
+        val det = c0x * (c1y * c2z - c1z * c2y) -
+            c1x * (c0y * c2z - c0z * c2y) +
+            c2x * (c0y * c1z - c0z * c1y)
+        if (det !in 0.95..1.05) {
+            return IDENTITY_3X3_LIST
+        }
+
+        return m
+    }
+
+    /**
+     * Closed-form roll-aware alignment solving (azimuthOffsetDeg, altitudeOffsetDeg) so that
+     * applying user offsets to rScreenLeveled points the rear camera optical axis at (targetAzDeg, targetAltDeg).
+     */
+    fun computeAlignmentOffsetsForTarget(
+        rScreenLeveled: FloatArray,
+        targetAzDeg: Double,
+        targetAltDeg: Double,
+        maxAltOffsetDeg: Double = 45.0
+    ): Pair<Double, Double> {
+        require(rScreenLeveled.size >= 9) { "Rotation matrix must have at least 9 elements" }
+        val a = rScreenLeveled[7].toDouble()
+        val b = -rScreenLeveled[8].toDouble()
+        val rAb = hypot(a, b)
+        val rawAltOffset = if (rAb >= 0.1) {
+            val phi = atan2(b, a)
+            val s = asin((sin(targetAltDeg * DEG2RAD) / rAb).coerceIn(-1.0, 1.0))
+            val cand1 = normalizeSignedDeg((s - phi) * RAD2DEG)
+            val cand2 = normalizeSignedDeg(((PI - s) - phi) * RAD2DEG)
+            if (abs(cand2) < abs(cand1)) cand2 else cand1
+        } else {
+            val curAlt = enuVectorToAngles(rotationMatrixToBackRayEnu(rScreenLeveled)).altitudeDeg
+            targetAltDeg - curAlt
+        }
+        val altOffset = rawAltOffset.coerceIn(-maxAltOffsetDeg, maxAltOffsetDeg)
+        val rPitched = multiply3x3(rScreenLeveled, rotXCameraPitch(altOffset))
+        val azPitched = enuVectorToAngles(rotationMatrixToBackRayEnu(rPitched)).azimuthDeg
+        val azOffset = normalizeSignedDeg(targetAzDeg - azPitched)
+        return azOffset to altOffset
+    }
+
+    fun computeDragAlignmentDelta(
+        dragDxPx: Float,
+        dragDyPx: Float,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+        fov: CameraFov,
+        currentAltitudeDeg: Double
+    ): Pair<Double, Double> {
+        if (viewportWidthPx <= 0 || viewportHeightPx <= 0) return 0.0 to 0.0
+        val dScreenX = dragDxPx * (fov.horizontalDeg / viewportWidthPx.toDouble())
+        val dScreenY = dragDyPx * (fov.verticalDeg / viewportHeightPx.toDouble())
+        val cosAlt = cos(currentAltitudeDeg.coerceIn(-80.0, 80.0) * DEG2RAD).coerceAtLeast(0.25)
+        return (-dScreenX / cosAlt) to dScreenY
+    }
+
+    /**
+     * Roll- and zenith-safe 3D projection onto the normalized radar reticle circle.
+     */
+    fun projectTargetOnRadar3d(
+        rScreenToTrueEnu: FloatArray,
+        targetAzDeg: Double,
+        targetAltDeg: Double,
+        maxFovDeg: Double = 45.0
+    ): RadarProjection {
+        val targetEnu = anglesToEnuVector(targetAzDeg, targetAltDeg)
+        val vCam = multiplyTransposeMatVec(rScreenToTrueEnu, targetEnu)
+        val errorDeg = acos((-vCam.z).toDouble().coerceIn(-1.0, 1.0)) * RAD2DEG
+        val planarLen = hypot(vCam.x.toDouble(), vCam.y.toDouble())
+        val (dirX, dirY) = if (planarLen > 1e-5) {
+            (vCam.x / planarLen) to (vCam.y / planarLen)
+        } else {
+            0.0 to 0.0
+        }
+        val frac = (errorDeg / maxFovDeg).coerceIn(0.0, 1.0)
+        val pointing = enuVectorToAngles(rotationMatrixToBackRayEnu(rScreenToTrueEnu))
+        val rawDAz = normalizeSignedDeg(targetAzDeg - pointing.azimuthDeg)
+        val dAlt = targetAltDeg - pointing.altitudeDeg
+
+        return RadarProjection(
+            offsetX = (dirX * frac).toFloat(),
+            offsetY = (dirY * frac).toFloat(),
+            angularErrorDeg = errorDeg,
+            isOutOfRange = errorDeg > maxFovDeg,
+            azimuthDeltaDeg = rawDAz,
+            altitudeDeltaDeg = dAlt
+        )
     }
 
     /**

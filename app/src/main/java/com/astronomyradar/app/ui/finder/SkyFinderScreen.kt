@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -106,7 +108,9 @@ fun SkyFinderScreen(
     onToggleNightVision: () -> Unit,
     onOpenSettings: () -> Unit,
     onCalibrateZenith: (SkyOrientationMath.Vec3) -> Boolean,
+    onAlignTargetToCenter: (FloatArray, Double, Double) -> Boolean,
     onAdjustManualAlignment: (Double, Double) -> Unit,
+    onCommitManualAlignment: () -> Unit,
     onResetCalibration: () -> Unit,
     onBackdropDimChange: (Float) -> Unit
 ) {
@@ -122,6 +126,7 @@ fun SkyFinderScreen(
     var isLocked by remember { mutableStateOf(false) }
     var showCameraDeniedDialog by remember { mutableStateOf(false) }
     var noBackCameraNotice by remember { mutableStateOf(false) }
+    var calibrationTab by remember { mutableStateOf<SkyCalibrationTab?>(null) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -163,11 +168,18 @@ fun SkyFinderScreen(
         calibration = uiState.calibration
     )
 
-    val projection = remember(orientation.azimuthDeg, orientation.altitudeDeg, target) {
+    val rScreenToTrue = remember(orientation.rotationMatrixTrueEnu) {
+        if (orientation.rotationMatrixTrueEnu.size >= 9) {
+            orientation.rotationMatrixTrueEnu.toFloatArray()
+        } else {
+            SkyOrientationMath.identity3x3()
+        }
+    }
+
+    val projection = remember(rScreenToTrue, target) {
         if (target == null) null
-        else SkyOrientationMath.projectTargetOnRadar(
-            pointingAzDeg = orientation.azimuthDeg,
-            pointingAltDeg = orientation.altitudeDeg,
+        else SkyOrientationMath.projectTargetOnRadar3d(
+            rScreenToTrueEnu = rScreenToTrue,
             targetAzDeg = target.azimuthDeg,
             targetAltDeg = target.altitudeDeg
         )
@@ -193,7 +205,9 @@ fun SkyFinderScreen(
             onToggleNightVision = onToggleNightVision,
             onLogTarget = onLogTarget,
             onCalibrateZenith = onCalibrateZenith,
+            onAlignTargetToCenter = onAlignTargetToCenter,
             onAdjustManualAlignment = onAdjustManualAlignment,
+            onCommitManualAlignment = onCommitManualAlignment,
             onResetCalibration = onResetCalibration,
             onBackdropDimChange = onBackdropDimChange,
             onManualDrag = { dx, dy ->
@@ -253,6 +267,26 @@ fun SkyFinderScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
+                        IconButton(
+                            onClick = {
+                                calibrationTab = if (calibrationTab == null) {
+                                    SkyCalibrationTab.ZENITH_LEVEL
+                                } else {
+                                    null
+                                }
+                            },
+                            modifier = Modifier.testTag("radar_calibrate_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "雷達校正與水平歸零",
+                                tint = if (calibrationTab != null || uiState.hasActiveCalibration || orientation.needsCalibration) {
+                                    ext.liveAccent
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                        }
                         if (orientation.hasHardwareSensor) {
                             IconButton(onClick = { manualModeRequested = !manualModeRequested }) {
                                 Icon(
@@ -296,15 +330,56 @@ fun SkyFinderScreen(
                     )
                 }
                 // Calibration or mode banner
-                if (orientation.needsCalibration) {
+                if (orientation.hasMagneticInterference) {
                     StatusBadge(
-                        text = "羅盤精度偏低：請以 8 字形晃動手機進行校準",
+                        text = "磁場異常：請遠離金屬或磁吸保護殼以確保方位準確",
+                        tone = BadgeTone.Critical
+                    )
+                } else if (orientation.needsCalibration) {
+                    StatusBadge(
+                        text = "羅盤精度偏低：請以 8 字形晃動手機或點擊右上角校正",
                         tone = BadgeTone.LiveAlert
                     )
                 } else if (orientation.isManualMode) {
                     StatusBadge(
                         text = if (orientation.hasHardwareSensor) "手動模擬模式：拖曳雷達盤調整方位與仰角" else "裝置無旋轉感測器：已啟用手動拖曳模擬",
                         tone = BadgeTone.InfoEvent
+                    )
+                } else if (orientation.altitudeDeg < -20.0 && calibrationTab == null) {
+                    StatusBadge(
+                        text = "請舉起手機並將背面朝向天空以追蹤目標",
+                        tone = BadgeTone.InfoEvent
+                    )
+                }
+
+                if (uiState.hasActiveCalibration && calibrationTab == null && !orientation.isManualMode) {
+                    val calParts = buildList {
+                        if (uiState.calibration.hasZenithCorrection) add("天頂已歸零")
+                        add("ΔAz ${"%+.1f".format(uiState.calibration.azimuthOffsetDeg)}°")
+                        add("ΔAlt ${"%+.1f".format(uiState.calibration.altitudeOffsetDeg)}°")
+                    }.joinToString(" · ")
+                    StatusBadge(
+                        text = "已套用校正 · $calParts",
+                        tone = BadgeTone.InfoEvent
+                    )
+                }
+
+                AnimatedVisibility(visible = calibrationTab != null) {
+                    val curTab = calibrationTab ?: SkyCalibrationTab.ZENITH_LEVEL
+                    SkyCalibrationPanel(
+                        activeTab = curTab,
+                        onTabChange = { calibrationTab = it },
+                        isArMode = false,
+                        orientation = orientation,
+                        selectedTarget = target,
+                        calibration = uiState.calibration,
+                        hasActiveCalibration = uiState.hasActiveCalibration,
+                        onCalibrateZenith = onCalibrateZenith,
+                        onAlignTargetToCenter = onAlignTargetToCenter,
+                        onAdjustManualAlignment = onAdjustManualAlignment,
+                        onCommitManualAlignment = onCommitManualAlignment,
+                        onReset = onResetCalibration,
+                        onClose = { calibrationTab = null }
                     )
                 }
 

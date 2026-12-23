@@ -1,6 +1,6 @@
 # Astronomy Radar（天文雷達）
 
-一款專為夜間觀星與太空探索愛好者打造的 Android 儀表板應用程式（v2.3.0），採用 Jetpack Compose 與 Material 3 建構，整合即時觀星條件評估、太空天氣、火箭發射、每日一天文圖（APOD）、暗空點 PK 與 CameraX AR 即時尋星 HUD。
+一款專為夜間觀星與太空探索愛好者打造的 Android 儀表板應用程式（v2.3.1），採用 Jetpack Compose 與 Material 3 建構，整合即時觀星條件評估、太空天氣、火箭發射、每日一天文圖（APOD）、暗空點 PK 與 CameraX AR 即時尋星 HUD。
 
 ## 功能特色
 
