@@ -1,6 +1,6 @@
 # Astronomy Radar（天文雷達）
 
-一款專為夜間觀星與太空探索愛好者打造的 Android 儀表板應用程式（v2.2.1），採用 Jetpack Compose 與 Material 3 建構，整合即時觀星條件評估、太空天氣、火箭發射、每日一天文圖（APOD）、暗空點 PK 與 CameraX AR 即時尋星 HUD。
+一款專為夜間觀星與太空探索愛好者打造的 Android 儀表板應用程式（v2.3.0），採用 Jetpack Compose 與 Material 3 建構，整合即時觀星條件評估、太空天氣、火箭發射、每日一天文圖（APOD）、暗空點 PK 與 CameraX AR 即時尋星 HUD。
 
 ## 功能特色
 
@@ -75,7 +75,43 @@ app/src/main/java/com/astronomyradar/app/
 │   ├── passport/       # 觀星護照與紀錄表單
 │   ├── settings/       # 設定頁面
 │   ├── theme/          # 色彩、字體、圓角與主題（對齊 DESIGN.md）
-│   └── today/          # 今日儀表板與詳情面板
+│   ├── today/          # 今日儀表板與詳情面板
+│   └── update/         # App 內 OTA 更新對話框
+├── update/             # OTA 清單解析、下載驗證、安裝器與 ViewModel
 ├── widget/             # Jetpack Glance 桌面小工具（今晚觀星 / APOD）
 └── worker/             # WorkManager 背景排程、提醒與開機廣播接收器
 ```
+
+## GitHub Actions 自動打包與 OTA 更新發佈
+
+本專案透過 `.github/workflows/release.yml` 自動執行單元測試、簽署 Release APK、驗證簽章、計算 `SHA-256`，並發佈 `.apk`、`.sha256` 與 `version.json` 到 **GitHub Releases**。App 會直接讀取 `https://github.com/brighttw/astronomy-radar/releases/latest/download/version.json`（免 API Token、不受 API 速率限制）進行版本檢查與覆蓋升級。
+
+### 一次性前置設定
+
+1. **公開倉庫**：於 GitHub `Settings → General → Danger Zone → Change repository visibility` 將倉庫設為 **Public**。
+2. **產生並妥善備份 Release Keystore**（於本機執行，**切勿提交至 Git**）：
+   ```bash
+   keytool -genkeypair -v \
+     -keystore astronomy-radar-release.jks \
+     -alias astronomy_radar \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+3. **新增 4 個 GitHub Repository Secrets**（`Settings → Secrets and variables → Actions`）：
+   - `KEYSTORE_BASE64`：`base64 -w 0 astronomy-radar-release.jks`（macOS：`base64 -i astronomy-radar-release.jks | tr -d '\n'`）
+   - `KEYSTORE_PASSWORD`：Keystore 密碼
+   - `KEY_ALIAS`：`astronomy_radar`
+   - `KEY_PASSWORD`：Key 密碼
+
+> 若手機原本安裝的是 Android Studio 編譯的 Debug 版，首次切換至 GitHub Actions 發佈的 Release 版時，需先移除舊的 Debug 版一次；之後只要持續使用同一把 Release Keystore，每次 OTA 皆可直接覆蓋升級並保留觀星護照與設定資料。
+
+### 發佈新版本流程
+
+1. 更新 `app/build.gradle.kts` 中的 `versionCode`（嚴格遞增）與 `versionName`（例如 `"2.3.1"`），並提交至 `main`。
+2. 推送對應的 Git Tag（必須等於 `v${versionName}`）：
+   ```bash
+   git tag v2.3.1
+   git push origin v2.3.1
+   ```
+   或者直接到 GitHub **Actions → Build and Release APK → Run workflow** 手動觸發（支援填寫更新說明與勾選 `prerelease`）。
+3. Workflow 完成後，GitHub Releases 頁面會自動出現簽署 APK、`.sha256` 與 `version.json`。
+

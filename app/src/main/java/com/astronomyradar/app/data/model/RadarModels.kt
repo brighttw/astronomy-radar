@@ -167,5 +167,7 @@ data class UserPreferences(
     val latitude: Double = 25.0330,
     val longitude: Double = 121.5654,
     val notifiedAlertIds: Set<String> = emptySet(),
-    val nightVisionEnabled: Boolean = false
+    val nightVisionEnabled: Boolean = false,
+    val lastUpdateCheckEpochMillis: Long = 0L,
+    val skippedUpdateVersionCode: Int = 0
 )

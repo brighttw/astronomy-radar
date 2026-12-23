@@ -55,6 +55,10 @@ import com.astronomyradar.app.ui.settings.SettingsScreen
 import com.astronomyradar.app.ui.theme.AstronomyRadarTheme
 import com.astronomyradar.app.ui.theme.RadarTheme
 import com.astronomyradar.app.ui.today.TodayScreen
+import com.astronomyradar.app.ui.update.AppUpdateDialog
+import com.astronomyradar.app.update.ApkInstaller
+import com.astronomyradar.app.update.AppUpdateViewModel
+import java.io.File
 
 private data class RadarNavTab(
     val route: String,
@@ -97,11 +101,15 @@ class MainActivity : ComponentActivity() {
             val darkSkyViewModel: DarkSkyViewModel = viewModel()
             val skyFinderViewModel: SkyFinderViewModel = viewModel()
             val passportViewModel: PassportViewModel = viewModel()
+            val appUpdateViewModel: AppUpdateViewModel = viewModel()
 
             val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
             val darkSkyState by darkSkyViewModel.uiState.collectAsStateWithLifecycle()
             val skyFinderState by skyFinderViewModel.uiState.collectAsStateWithLifecycle()
             val passportState by passportViewModel.uiState.collectAsStateWithLifecycle()
+            val updateState by appUpdateViewModel.updateState.collectAsStateWithLifecycle()
+            val showUpdateDialog by appUpdateViewModel.showDialog.collectAsStateWithLifecycle()
+            val installTriggerPath by appUpdateViewModel.installTriggerPath.collectAsStateWithLifecycle()
 
             var pendingLogDraft by remember { mutableStateOf<ObservationLogDraft?>(null) }
             var isArFullscreen by remember { mutableStateOf(false) }
@@ -134,6 +142,18 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     hasNotifPermission = granted
+                }
+
+                val unknownSourcesLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    appUpdateViewModel.onInstallPermissionReturned()
+                }
+
+                LaunchedEffect(installTriggerPath) {
+                    val path = installTriggerPath ?: return@LaunchedEffect
+                    ApkInstaller.launchInstaller(this@MainActivity, File(path))
+                    appUpdateViewModel.consumeInstallTrigger()
                 }
 
                 LaunchedEffect(Unit) {
@@ -278,6 +298,7 @@ class MainActivity : ComponentActivity() {
                             SettingsScreen(
                                 uiState = uiState,
                                 hasNotificationPermission = hasNotifPermission,
+                                updateState = updateState,
                                 onRequestNotificationPermission = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -291,10 +312,30 @@ class MainActivity : ComponentActivity() {
                                 onUseCurrentGps = mainViewModel::useCurrentDeviceLocation,
                                 onSendTestNotification = mainViewModel::sendTestNotification,
                                 onCancelReminder = mainViewModel::cancelEventReminder,
+                                onCheckForUpdate = appUpdateViewModel::checkForUpdateManually,
+                                onOpenUpdateDialog = appUpdateViewModel::openUpdateDialog,
                                 onBack = { navController.popBackStack() }
                             )
                         }
                     }
+                }
+
+                if (showUpdateDialog) {
+                    AppUpdateDialog(
+                        state = updateState,
+                        onStartDownload = appUpdateViewModel::startDownload,
+                        onCancelDownload = appUpdateViewModel::cancelDownload,
+                        onRequestInstallPermission = {
+                            runCatching {
+                                unknownSourcesLauncher.launch(
+                                    ApkInstaller.createUnknownSourcesSettingsIntent(this@MainActivity)
+                                )
+                            }
+                        },
+                        onInstallAgain = appUpdateViewModel::requestInstallAgain,
+                        onSkipVersion = appUpdateViewModel::skipCurrentUpdate,
+                        onDismiss = appUpdateViewModel::dismissDialog
+                    )
                 }
 
                 pendingLogDraft?.let { draft ->

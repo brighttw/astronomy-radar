@@ -25,11 +25,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -55,10 +57,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.astronomyradar.app.BuildConfig
 import com.astronomyradar.app.data.local.UserPreferencesRepository.CategoryType
 import com.astronomyradar.app.ui.RadarUiState
 import com.astronomyradar.app.ui.theme.RadarSpacing
 import com.astronomyradar.app.ui.theme.RadarTheme
+import com.astronomyradar.app.update.AppUpdateUiState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -80,6 +84,7 @@ private val TaiwanPresets = listOf(
 fun SettingsScreen(
     uiState: RadarUiState,
     hasNotificationPermission: Boolean,
+    updateState: AppUpdateUiState,
     onRequestNotificationPermission: () -> Unit,
     onToggleDailyBriefing: (Boolean) -> Unit,
     onChangeBriefingTime: (Int, Int) -> Unit,
@@ -89,6 +94,8 @@ fun SettingsScreen(
     onUseCurrentGps: () -> Unit,
     onSendTestNotification: () -> Unit,
     onCancelReminder: (String) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onBack: () -> Unit
 ) {
     val ext = RadarTheme.extendedColors
@@ -388,12 +395,107 @@ fun SettingsScreen(
                 }
             }
 
+            // App update section
+            SettingsCard("應用程式更新") {
+                Text(
+                    text = "目前版本：v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val statusText = when (updateState) {
+                    AppUpdateUiState.Idle -> "啟動時每日最多自動檢查一次"
+                    AppUpdateUiState.Checking -> "正在檢查 GitHub Releases 最新版本…"
+                    is AppUpdateUiState.UpToDate -> {
+                        val fmt = remember {
+                            DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(ZoneId.of("Asia/Taipei"))
+                        }
+                        "目前已是最新版本（檢查時間：${fmt.format(Instant.ofEpochMilli(updateState.checkedAtEpochMillis))}）"
+                    }
+                    AppUpdateUiState.NoReleasePublished -> "目前 GitHub 尚未發佈正式 Release 版本"
+                    is AppUpdateUiState.Available -> "發現新版本 v${updateState.manifest.versionName} 可供更新"
+                    is AppUpdateUiState.Downloading -> "正在下載 v${updateState.manifest.versionName}…"
+                    is AppUpdateUiState.Verifying -> "正在驗證更新檔完整性 (SHA-256)…"
+                    is AppUpdateUiState.NeedInstallPermission -> "下載完成，等待允許安裝未知應用程式權限"
+                    is AppUpdateUiState.ReadyToInstall -> "更新檔已就緒，可開啟系統安裝器升級"
+                    is AppUpdateUiState.Error -> updateState.message
+                }
+                val statusColor = when (updateState) {
+                    is AppUpdateUiState.Available,
+                    is AppUpdateUiState.ReadyToInstall -> MaterialTheme.colorScheme.primary
+                    is AppUpdateUiState.NeedInstallPermission -> MaterialTheme.colorScheme.secondary
+                    is AppUpdateUiState.Error -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Spacer(modifier = Modifier.height(RadarSpacing.XXS))
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = statusColor
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                val hasActiveUpdate = updateState is AppUpdateUiState.Available ||
+                    updateState is AppUpdateUiState.Downloading ||
+                    updateState is AppUpdateUiState.Verifying ||
+                    updateState is AppUpdateUiState.NeedInstallPermission ||
+                    updateState is AppUpdateUiState.ReadyToInstall
+                if (hasActiveUpdate) {
+                    val buttonText = when (updateState) {
+                        is AppUpdateUiState.Available -> "查看新版本 v${updateState.manifest.versionName}"
+                        is AppUpdateUiState.Downloading,
+                        is AppUpdateUiState.Verifying -> "檢視下載進度"
+                        is AppUpdateUiState.NeedInstallPermission -> "前往授權並安裝"
+                        is AppUpdateUiState.ReadyToInstall -> "開啟系統安裝器"
+                        else -> "查看更新"
+                    }
+                    Button(
+                        onClick = onOpenUpdateDialog,
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(RadarSpacing.XS))
+                        Text(buttonText)
+                    }
+                } else {
+                    val isChecking = updateState is AppUpdateUiState.Checking
+                    OutlinedButton(
+                        onClick = onCheckForUpdate,
+                        enabled = !isChecking,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(RadarSpacing.XS))
+                            Text("檢查中…")
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(RadarSpacing.XS))
+                            Text("檢查更新")
+                        }
+                    }
+                }
+            }
+
             val context = LocalContext.current
             val versionLabel = remember {
                 runCatching {
                     val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
                     "天文雷達 v${pInfo.versionName} (build ${pInfo.longVersionCode})"
-                }.getOrDefault("天文雷達 v2.2.1")
+                }.getOrDefault("天文雷達 v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})")
             }
             Text(
                 text = versionLabel,
